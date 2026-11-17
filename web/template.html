@@ -1,0 +1,419 @@
+<title>Polymarket Insider Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: an investigator's evidence board. Verdict strip on top, then per case:
+   price timeline (when the money moved vs. the news) beside a wallet map, and a dossier for the selected wallet. */
+:root {
+  --bg: #eef1f4; --panel: #ffffff; --ink: #14202b; --muted: #5b6b78; --line: #d5dde3; --faint: #e6ebef;
+  --accent: #1f5f8b;            /* case-file blue: the case market, links */
+  --alert: #c2410c;             /* fingerprint >= 70 */
+  --warn: #b7791f;              /* 40-69 */
+  --calm: #8a9aa7;              /* < 40 / unprofiled */
+  --news: #7c3aed;              /* the news line */
+  --price: #14202b;
+  --display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0e151c; --panel: #151f29; --ink: #e3eaf0; --muted: #8fa0ae; --line: #263443; --faint: #1b2733;
+  --accent: #6cb2e4; --alert: #fb7a3c; --warn: #e3b04b; --calm: #5e7180; --news: #b794f6; --price: #e3eaf0; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0e151c; --panel: #151f29; --ink: #e3eaf0; --muted: #8fa0ae; --line: #263443; --faint: #1b2733;
+  --accent: #6cb2e4; --alert: #fb7a3c; --warn: #e3b04b; --calm: #5e7180; --news: #b794f6; --price: #e3eaf0; color-scheme: dark }
+
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--body); margin: 0 }
+.wrap { max-width: 1380px; margin: 0 auto; padding-block: 28px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 22px }
+h1, h2, h3 { font-family: var(--display); font-stretch: 85%; margin: 0; text-wrap: balance; letter-spacing: -0.01em }
+h1 { font-size: clamp(28px, 4vw, 42px); font-weight: 800 }
+h2 { font-size: 20px; font-weight: 700 }
+h3 { font-size: 15px; font-weight: 700 }
+.lede { color: var(--muted); max-width: 72ch; margin: 6px 0 0 }
+.eyebrow { font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted) }
+a { color: var(--accent) }
+.mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0 }
+
+/* verdict table */
+.verdict { overflow-x: auto }
+.verdict table { width: 100%; border-collapse: collapse; min-width: 640px }
+.verdict th, .verdict td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--faint); vertical-align: top }
+.verdict th { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--muted) }
+.verdict tr { cursor: pointer }
+.verdict tr:hover td, .verdict tr.on td { background: var(--faint) }
+.pill { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--mono); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap }
+.pill.hit { color: var(--alert); border-color: var(--alert) }
+.pill.miss { color: var(--muted) }
+.pill.ctrl { color: var(--accent); border-color: var(--accent) }
+.good { color: var(--alert) }
+
+/* case header */
+.chips { display: flex; flex-wrap: wrap; gap: 8px }
+.chip { font: 500 13px var(--body); padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink) }
+.chip.control { border-style: dashed }
+.chip:focus-visible, button:focus-visible, .row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.casehead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; align-items: end }
+.facts { display: flex; flex-wrap: wrap; gap: 8px 22px }
+.fact .k { display: block; font: 500 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .08em }
+.fact .v { font: 600 18px var(--mono); font-variant-numeric: tabular-nums }
+
+.board { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px }
+@media (max-width: 960px) { .board { grid-template-columns: 1fr } }
+.chart svg, .map svg { width: 100%; display: block }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 12px; margin-top: 8px }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 5px }
+.hint { color: var(--muted); font-size: 12px }
+
+/* svg styling through tokens */
+.axis text { fill: var(--muted); font: 11px var(--mono) }
+.axis path, .axis line { stroke: var(--line) }
+.grid line { stroke: var(--faint) }
+.grid path { display: none }
+.priceline { fill: none; stroke: var(--price); stroke-width: 1.6 }
+.pricearea { fill: var(--accent); opacity: .08 }
+.newsline { stroke: var(--news); stroke-width: 2; stroke-dasharray: 5 4 }
+.newslabel { fill: var(--news); font: 600 11px var(--mono) }
+.win7 { fill: var(--faint) }
+.b-calm { fill: var(--calm); opacity: .35 }
+.b-warn { fill: var(--warn); opacity: .85 }
+.b-alert { fill: var(--alert); opacity: .9 }
+.b-sel { stroke: var(--ink); stroke-width: 2 }
+.edge { stroke: var(--line); stroke-opacity: .9 }
+.edge.case { stroke: var(--calm) }
+.edge.hl { stroke: var(--ink) }
+.n-case { fill: var(--accent) }
+.n-mkt { fill: var(--panel); stroke: var(--accent); stroke-width: 1.5 }
+.n-calm { fill: var(--calm) }
+.n-warn { fill: var(--warn) }
+.n-alert { fill: var(--alert) }
+.n-sel { stroke: var(--ink); stroke-width: 3 }
+.nlabel { fill: var(--ink); font: 500 10px var(--mono); pointer-events: none; paint-order: stroke; stroke: var(--panel); stroke-width: 3px }
+.mlabel { fill: var(--accent); font: 500 10px var(--body); pointer-events: none; paint-order: stroke; stroke: var(--panel); stroke-width: 3px }
+
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--bg); font: 12px/1.45 var(--mono); padding: 7px 9px; border-radius: 6px; max-width: 300px; z-index: 20; opacity: 0; transition: opacity .1s }
+
+/* dossier + table */
+.lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px }
+@media (max-width: 960px) { .lower { grid-template-columns: 1fr } }
+.dossier dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 12px 0 }
+.dossier dt { color: var(--muted); font-size: 12px }
+.dossier dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.bars { display: grid; gap: 5px; margin: 10px 0 }
+.bar { display: grid; grid-template-columns: 110px 1fr 34px; gap: 8px; align-items: center; font-size: 12px }
+.bar .track { height: 8px; background: var(--faint); border-radius: 4px; overflow: hidden }
+.bar .fill { height: 100%; background: var(--alert) }
+.bar .fill.zero { background: transparent }
+.tlist { max-height: 210px; overflow: auto; border-top: 1px solid var(--faint); margin-top: 8px }
+.tlist div { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--faint); font: 12px var(--mono) }
+.tablebox { overflow-x: auto }
+.wtable { width: 100%; border-collapse: collapse; min-width: 620px; font-size: 13px }
+.wtable th { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); text-align: right; padding: 6px 8px; cursor: pointer; white-space: nowrap; border-bottom: 1px solid var(--line) }
+.wtable th:first-child, .wtable td:first-child { text-align: left }
+.wtable td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--faint); font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap }
+.wtable tr.row { cursor: pointer }
+.wtable tr.row:hover td, .wtable tr.row.on td { background: var(--faint) }
+.score { display: inline-block; min-width: 34px; text-align: center; border-radius: 4px; padding: 0 4px; font-weight: 600 }
+.s-alert { background: var(--alert); color: var(--panel) }
+.s-warn { color: var(--warn); border: 1px solid var(--warn) }
+.s-calm { color: var(--muted) }
+.notes { color: var(--muted); font-size: 13px; max-width: 90ch }
+.notes li { margin: 4px 0 }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Backtest · public Polymarket data · observe only</div>
+    <h1>Polymarket Insider Map</h1>
+    <p class="lede">Would anyone have seen the insiders coming? For three markets where the news was later leaked or
+      charged, and two look-alike long shots that never happened, this replays every bet in the week before the news
+      and scores each wallet two ways: the open-source tracker's rules, and our own fingerprint built from the Maduro case.</p>
+  </header>
+
+  <section class="panel verdict" aria-labelledby="vtitle">
+    <h2 id="vtitle">Did the detectors catch them?</h2>
+    <p class="hint">Wallets that bought at least $1,000 of the winning side in the 7 days before the news. Click a row to open the case.</p>
+    <table><thead><tr><th>Case</th><th>What happened</th><th>Wallets</th><th>Tracker alerts (≥0.80)</th><th>Fingerprint alerts (≥70)</th><th>Top wallet</th></tr></thead>
+      <tbody id="vbody"></tbody></table>
+  </section>
+
+  <section class="grid" style="display:grid;gap:14px" aria-labelledby="ctitle">
+    <div class="chips" id="chips" role="group" aria-label="Case"></div>
+    <div class="casehead">
+      <div style="min-width:0">
+        <div class="eyebrow" id="cstatus"></div>
+        <h2 id="ctitle"></h2>
+        <div class="hint" id="cmarket"></div>
+      </div>
+      <div class="facts" id="cfacts"></div>
+    </div>
+    <div class="board">
+      <div class="panel chart">
+        <h3>When the money moved</h3>
+        <div class="hint">Price of the winning side (line) and every buy of it ≥ $200 (bubble size = dollars). The purple line is the news.</div>
+        <svg id="chart" role="img" aria-label="Price timeline with bets"></svg>
+        <div class="legend">
+          <span><span class="dot" style="background:var(--alert)"></span>fingerprint ≥ 70</span>
+          <span><span class="dot" style="background:var(--warn)"></span>40–69</span>
+          <span><span class="dot" style="background:var(--calm)"></span>below 40 or not profiled</span>
+          <span><span class="dot" style="background:var(--faint);border:1px solid var(--line)"></span>7-day window</span>
+        </div>
+      </div>
+      <div class="panel map">
+        <h3>Who they are connected to</h3>
+        <div class="hint">The case market (blue, center), the wallets that bet on it, and the other on-theme markets those wallets traded. Shared markets pull wallets together. Drag to explore, scroll to zoom.</div>
+        <svg id="map" role="img" aria-label="Wallet network map"></svg>
+      </div>
+    </div>
+    <div class="lower">
+      <div class="panel dossier" id="dossier" aria-live="polite"></div>
+      <div class="panel">
+        <h3>All profiled wallets</h3>
+        <div class="tablebox"><table class="wtable" id="wtable"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel notes" aria-labelledby="mtitle">
+    <h2 id="mtitle" style="color:var(--ink)">How this was scored</h2>
+    <ul id="method"></ul>
+  </section>
+</div>
+<div id="tip" role="tooltip"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<script>
+const DATA = __DATA__;
+const $ = s => document.querySelector(s);
+const fmt$ = v => (v < 0 ? "-$" : "$") + Math.abs(Math.round(v)).toLocaleString("en-US");
+const fmtK = v => Math.abs(v) >= 1000 ? (v < 0 ? "-$" : "$") + (Math.abs(v) / 1000).toFixed(Math.abs(v) >= 100000 ? 0 : 1) + "k" : fmt$(v);
+const utc = ts => new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+const short = w => w.slice(0, 6) + "…" + w.slice(-4);
+const label = w => w.name || w.pseudonym || short(w.wallet);
+const tier = s => s >= 70 ? "alert" : s >= 40 ? "warn" : "calm";
+const hrs = h => h < 1 ? Math.round(h * 60) + " min" : h < 48 ? h.toFixed(1) + " h" : (h / 24).toFixed(1) + " days";
+const PARTS = { fresh: ["New account", 30], conviction: ["Bet size", 25], single_theme: ["Single theme", 15],
+  long_shot: ["Long-shot price", 10], split_buys: ["Split buys", 10], warm_up: ["Warm-up bets", 10] };
+const tip = $("#tip");
+function showTip(e, html) { tip.innerHTML = html; tip.style.opacity = 1;
+  const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8), y = Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8);
+  tip.style.left = x + "px"; tip.style.top = y + "px"; }
+function hideTip() { tip.style.opacity = 0; }
+
+let caseIdx = 0, selected = null, sortKey = "fingerprint", sortDir = -1;
+try { const h = location.hash.slice(1); const i = DATA.cases.findIndex(c => c.id === h); if (i >= 0) caseIdx = i; } catch (e) {}
+
+/* ---------- verdict table ---------- */
+function renderVerdict() {
+  $("#vbody").innerHTML = DATA.cases.map((c, i) => {
+    const ws = c.wallets, tr = ws.filter(w => w.tracker_alert).length, fp = ws.filter(w => w.fp_alert).length, top = ws[0];
+    const good = c.control ? (fp === 0 ? "quiet, as it should be" : `${fp} false alarm${fp > 1 ? "s" : ""}`) : (fp ? "caught" : "missed");
+    const trGood = c.control ? (tr === 0 ? "quiet" : "false alarm") : (tr ? "caught" : "missed");
+    return `<tr data-i="${i}" class="${i === caseIdx ? "on" : ""}" tabindex="0">
+      <td><b>${c.title}</b>${c.control ? ' <span class="pill ctrl">control</span>' : ""}</td>
+      <td class="hint" style="max-width:34ch">${c.status}</td>
+      <td class="num">${ws.length}</td>
+      <td><span class="pill ${!c.control && tr ? "hit" : "miss"}">${tr} · ${trGood}</span></td>
+      <td><span class="pill ${!c.control && fp ? "hit" : c.control && fp ? "" : "miss"}">${fp} · ${good}</span></td>
+      <td class="mono">${top ? `${label(top)} <span class="score s-${tier(top.fingerprint)}">${top.fingerprint}</span>` : "-"}</td></tr>`;
+  }).join("");
+  document.querySelectorAll("#vbody tr").forEach(tr => {
+    const go = () => selectCase(+tr.dataset.i, true);
+    tr.onclick = go; tr.onkeydown = e => { if (e.key === "Enter") go(); };
+  });
+}
+
+function selectCase(i, scroll) {
+  caseIdx = i; selected = null;
+  try { history.replaceState(null, "", "#" + DATA.cases[i].id); } catch (e) {}
+  renderVerdict(); renderCase();
+  if (scroll) $("#chips").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+}
+
+/* ---------- case ---------- */
+function renderCase() {
+  const c = DATA.cases[caseIdx];
+  $("#chips").innerHTML = DATA.cases.map((k, i) =>
+    `<button class="chip ${k.control ? "control" : ""}" aria-pressed="${i === caseIdx}" data-i="${i}">${k.title}</button>`).join("");
+  document.querySelectorAll(".chip").forEach(b => b.onclick = () => selectCase(+b.dataset.i));
+  $("#cstatus").textContent = c.control ? "Control case · should stay quiet" : "Known case";
+  $("#ctitle").textContent = c.title;
+  $("#cmarket").innerHTML = `Market: <a href="https://polymarket.com/event/${c.market.event}" target="_blank" rel="noopener">${c.market.question}</a>
+    · <a href="${c.source}" target="_blank" rel="noopener">source</a> · ${c.trades_scanned.toLocaleString()} trades replayed`;
+  const ws = c.wallets, flagged = ws.filter(w => w.fp_alert);
+  const flaggedProfit = flagged.reduce((s, w) => s + w.profit_if_held, 0);
+  $("#cfacts").innerHTML = [
+    ["News", utc(c.news_ts).slice(5)],
+    ["Market volume", fmtK(c.market.volume)],
+    ["Flagged wallets", flagged.length + " / " + ws.length],
+    [c.control ? "Flagged wallets lost" : "Flagged wallets won", fmtK(Math.abs(flaggedProfit))],
+  ].map(([k, v]) => `<div class="fact"><span class="k">${k}</span><span class="v">${v}</span></div>`).join("");
+  drawChart(c); drawMap(c); renderTable(c);
+  renderDossier(c, ws[0]);
+}
+
+/* ---------- timeline ---------- */
+function drawChart(c) {
+  const svg = d3.select("#chart"); svg.selectAll("*").remove();
+  const W = svg.node().clientWidth || 700, H = Math.max(260, Math.min(380, W * 0.55)), m = { t: 22, r: 14, b: 30, l: 40 };
+  svg.attr("viewBox", `0 0 ${W} ${H}`).attr("height", H);
+  const t0 = c.window_start - 86400, t1 = c.news_ts + 6 * 3600;
+  const pts = c.price.filter(p => p[0] >= t0 && p[0] <= t1);
+  const x = d3.scaleTime().domain([new Date(t0 * 1000), new Date(t1 * 1000)]).range([m.l, W - m.r]);
+  const y = d3.scaleLinear().domain([0, 1]).range([H - m.b, m.t]);
+  svg.append("rect").attr("class", "win7").attr("x", x(new Date(c.window_start * 1000))).attr("y", m.t)
+    .attr("width", x(new Date(c.news_ts * 1000)) - x(new Date(c.window_start * 1000))).attr("height", H - m.t - m.b);
+  svg.append("g").attr("class", "grid").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat(""));
+  svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(3, Math.floor(W / 110))).tickFormat(d3.utcFormat("%b %d")));
+  svg.append("g").attr("class", "axis").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(d => Math.round(d * 100) + "¢"));
+  const line = d3.line().x(p => x(new Date(p[0] * 1000))).y(p => y(p[1])).curve(d3.curveStepAfter);
+  const area = d3.area().x(p => x(new Date(p[0] * 1000))).y0(y(0)).y1(p => y(p[1])).curve(d3.curveStepAfter);
+  svg.append("path").attr("class", "pricearea").attr("d", area(pts));
+  svg.append("path").attr("class", "priceline").attr("d", line(pts));
+  const nx = x(new Date(c.news_ts * 1000));
+  svg.append("line").attr("class", "newsline").attr("x1", nx).attr("x2", nx).attr("y1", m.t - 6).attr("y2", H - m.b);
+  svg.append("text").attr("class", "newslabel").attr("x", nx - 6).attr("y", m.t - 9).attr("text-anchor", "end").text(c.control ? "DEADLINE" : "NEWS");
+  const byW = Object.fromEntries(c.wallets.map(w => [w.wallet, w]));
+  const r = d3.scaleSqrt().domain([0, d3.max(c.bubbles, b => b.usd) || 1]).range([2, Math.min(26, W / 30)]);
+  const bubbles = c.bubbles.slice().sort((a, b) => (byW[a.w]?.fingerprint || 0) - (byW[b.w]?.fingerprint || 0));
+  svg.append("g").selectAll("circle").data(bubbles).join("circle")
+    .attr("cx", b => x(new Date(b.ts * 1000))).attr("cy", b => y(b.price)).attr("r", b => r(b.usd))
+    .attr("class", b => "b-" + (byW[b.w] ? tier(byW[b.w].fingerprint) : "calm") + (selected && b.w === selected ? " b-sel" : ""))
+    .style("cursor", b => byW[b.w] ? "pointer" : "default")
+    .on("mousemove", (e, b) => { const w = byW[b.w];
+      showTip(e, `<b>${w ? label(w) : short(b.w)}</b><br>${fmt$(b.usd)} at ${Math.round(b.price * 100)}¢<br>${utc(b.ts)}<br>${
+        b.ts < c.news_ts ? hrs((c.news_ts - b.ts) / 3600) + " before the " + (c.control ? "deadline" : "news") : "after the news"}${
+        w ? `<br>fingerprint ${w.fingerprint}` : ""}`); })
+    .on("mouseleave", hideTip)
+    .on("click", (e, b) => { if (byW[b.w]) pick(b.w); });
+  const nl = c.news_label + (c.news_derived ? "" : "");
+  svg.append("title").text(nl);
+}
+
+/* ---------- network map ---------- */
+let sim = null;
+function drawMap(c) {
+  const svg = d3.select("#map"); svg.selectAll("*").remove();
+  if (sim) sim.stop();
+  const W = svg.node().clientWidth || 500, H = Math.max(300, Math.min(440, W * 0.85));
+  svg.attr("viewBox", `0 0 ${W} ${H}`).attr("height", H);
+  const g = svg.append("g");
+  svg.call(d3.zoom().scaleExtent([0.4, 4]).on("zoom", e => g.attr("transform", e.transform)));
+  const nodes = [{ id: c.market.condition, kind: "case", title: c.market.question, fx: W / 2, fy: H / 2 }], links = [], mk = {};
+  c.wallets.forEach(w => {
+    nodes.push({ id: w.wallet, kind: "wallet", w });
+    links.push({ source: w.wallet, target: c.market.condition, v: w.spent, case: true });
+    w.other_markets.filter(o => o.themed && o.cond !== c.market.condition).forEach(o => {
+      if (!mk[o.cond]) { mk[o.cond] = { id: o.cond, kind: "mkt", title: o.title, n: 0 }; nodes.push(mk[o.cond]); }
+      mk[o.cond].n++;
+      links.push({ source: w.wallet, target: o.cond, v: o.usd });
+    });
+  });
+  // markets touched by a single wallet only add noise: keep those with 2+ wallets, plus each flagged wallet's
+  const keep = new Set(nodes.filter(n => n.kind !== "mkt" || n.n >= 2).map(n => n.id));
+  c.wallets.filter(w => w.fp_alert).forEach(w => w.other_markets.filter(o => o.themed).forEach(o => keep.add(o.cond)));
+  const N = nodes.filter(n => keep.has(n.id)), L = links.filter(l => keep.has(l.source) && keep.has(l.target));
+  const maxV = d3.max(c.wallets, w => w.spent) || 1;
+  const rw = d3.scaleSqrt().domain([0, maxV]).range([4, 16]);
+  const lw = d3.scaleSqrt().domain([0, maxV]).range([0.6, 5]);
+  sim = d3.forceSimulation(N)
+    .force("link", d3.forceLink(L).id(d => d.id).distance(l => l.case ? 120 : 55).strength(l => l.case ? 0.25 : 0.6))
+    .force("charge", d3.forceManyBody().strength(-90))
+    .force("collide", d3.forceCollide(d => d.kind === "wallet" ? rw(d.w.spent) + 3 : 10))
+    .force("x", d3.forceX(W / 2).strength(0.04)).force("y", d3.forceY(H / 2).strength(0.06));
+  const link = g.append("g").selectAll("line").data(L).join("line")
+    .attr("class", l => "edge" + (l.case ? " case" : "")).attr("stroke-width", l => lw(l.v));
+  const node = g.append("g").selectAll("circle").data(N).join("circle")
+    .attr("r", d => d.kind === "case" ? 14 : d.kind === "mkt" ? 6 : rw(d.w.spent))
+    .attr("class", d => d.kind === "case" ? "n-case" : d.kind === "mkt" ? "n-mkt" : "n-" + tier(d.w.fingerprint) + (d.id === selected ? " n-sel" : ""))
+    .style("cursor", d => d.kind === "wallet" ? "pointer" : "grab")
+    .on("mousemove", (e, d) => showTip(e, d.kind === "wallet"
+      ? `<b>${label(d.w)}</b><br>bet ${fmt$(d.w.spent)} at ${Math.round(d.w.avg_price * 100)}¢<br>account ${d.w.age_days ?? "?"} days old · ${d.w.markets} markets<br>fingerprint ${d.w.fingerprint}`
+      : `<b>${d.kind === "case" ? "Case market" : "Related market"}</b><br>${d.title}${d.n ? `<br>${d.n} of these wallets traded it` : ""}`))
+    .on("mouseleave", hideTip)
+    .on("click", (e, d) => { if (d.kind === "wallet") pick(d.id); })
+    .call(d3.drag()
+      .on("start", (e, d) => { if (!e.active) sim.alphaTarget(0.2).restart(); d.fx = d.x; d.fy = d.y; })
+      .on("drag", (e, d) => { d.fx = e.x; d.fy = e.y; })
+      .on("end", (e, d) => { if (!e.active) sim.alphaTarget(0); if (d.kind !== "case") { d.fx = null; d.fy = null; } }));
+  const lab = g.append("g").selectAll("text").data(N.filter(d => (d.kind === "wallet" && d.w.fingerprint >= 70) || (d.kind === "mkt" && d.n >= 3))).join("text")
+    .attr("class", d => d.kind === "wallet" ? "nlabel" : "mlabel")
+    .text(d => d.kind === "wallet" ? label(d.w).slice(0, 18) : (d.title.length > 34 ? d.title.slice(0, 33) + "…" : d.title));
+  sim.on("tick", () => {
+    link.attr("x1", l => l.source.x).attr("y1", l => l.source.y).attr("x2", l => l.target.x).attr("y2", l => l.target.y);
+    node.attr("cx", d => d.x).attr("cy", d => d.y);
+    lab.attr("x", d => d.x + 9).attr("y", d => d.y + 3);
+  });
+}
+
+/* ---------- table + dossier ---------- */
+const COLS = [["wallet", "Wallet"], ["fingerprint", "Print"], ["tracker_max", "Tracker"], ["spent", "Bet"], ["avg_price", "Avg"],
+  ["age_days", "Age (d)"], ["markets", "Mkts"], ["theme_share", "Theme"], ["hours_before_news", "Before news"], ["profit_if_held", "P/L"]];
+function renderTable(c) {
+  const rows = c.wallets.slice().sort((a, b) => {
+    const va = sortKey === "wallet" ? label(a).toLowerCase() : (a[sortKey] ?? -1), vb = sortKey === "wallet" ? label(b).toLowerCase() : (b[sortKey] ?? -1);
+    return (va > vb ? 1 : va < vb ? -1 : 0) * sortDir; });
+  $("#wtable").innerHTML = `<thead><tr>${COLS.map(([k, t]) => `<th data-k="${k}" aria-sort="${k === sortKey ? (sortDir > 0 ? "ascending" : "descending") : "none"}">${t}${k === sortKey ? (sortDir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map(w => `<tr class="row ${w.wallet === selected ? "on" : ""}" data-w="${w.wallet}" tabindex="0">
+      <td>${label(w).slice(0, 22)}</td><td><span class="score s-${tier(w.fingerprint)}">${w.fingerprint}</span></td>
+      <td>${w.tracker_max.toFixed(2)}</td><td>${fmtK(w.spent)}</td><td>${Math.round(w.avg_price * 100)}¢</td>
+      <td>${w.age_days ?? "?"}</td><td>${w.markets}</td><td>${Math.round(w.theme_share * 100)}%</td>
+      <td>${hrs(w.hours_before_news)}</td><td>${fmtK(w.profit_if_held)}</td></tr>`).join("")}</tbody>`;
+  document.querySelectorAll("#wtable th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k; sortDir = k === sortKey ? -sortDir : (k === "wallet" ? 1 : -1); sortKey = k; renderTable(c); });
+  document.querySelectorAll("#wtable tr.row").forEach(tr => {
+    tr.onclick = () => pick(tr.dataset.w); tr.onkeydown = e => { if (e.key === "Enter") pick(tr.dataset.w); }; });
+}
+
+function pick(wallet) {
+  selected = wallet; const c = DATA.cases[caseIdx];
+  renderDossier(c, c.wallets.find(w => w.wallet === wallet));
+  d3.select("#chart").selectAll("circle").classed("b-sel", b => b.w === wallet);
+  d3.select("#map").selectAll("circle").classed("n-sel", d => d.id === wallet);
+  document.querySelectorAll("#wtable tr.row").forEach(tr => tr.classList.toggle("on", tr.dataset.w === wallet));
+}
+
+function renderDossier(c, w) {
+  const el = $("#dossier");
+  if (!w) { el.innerHTML = `<h3>Wallet dossier</h3><p class="hint">Click a bubble, a node or a row to open a wallet.</p>`; return; }
+  const before = c.control ? "deadline" : "news";
+  el.innerHTML = `<div class="eyebrow">Wallet dossier</div>
+    <h2 style="overflow-wrap:anywhere">${label(w)} <span class="score s-${tier(w.fingerprint)}">${w.fingerprint}</span></h2>
+    <div class="mono hint" style="overflow-wrap:anywhere">${w.wallet} · <a href="https://polymarket.com/profile/${w.wallet}" target="_blank" rel="noopener">profile</a>
+      · <a href="https://polygonscan.com/address/${w.wallet}" target="_blank" rel="noopener">on-chain</a></div>
+    <dl>
+      <dt>Bet on this market</dt><dd>${fmt$(w.spent)} in ${w.buys} buy${w.buys > 1 ? "s" : ""}, avg ${Math.round(w.avg_price * 100)}¢</dd>
+      <dt>${c.control ? "Lost if held" : "Profit if held"}</dt><dd>${fmt$(w.profit_if_held)}</dd>
+      <dt>Account age at first bet</dt><dd>${w.age_days == null ? "unknown" : w.age_days < 1 ? Math.round(w.age_days * 24) + " hours" : w.age_days + " days"}</dd>
+      <dt>Markets ever traded</dt><dd>${w.markets} · ${Math.round(w.theme_share * 100)}% on this theme</dd>
+      <dt>Last buy</dt><dd>${hrs(w.hours_before_news)} before the ${before}</dd>
+      <dt>Tracker score</dt><dd>${w.tracker_max.toFixed(2)} ${w.tracker_signals.length ? "(" + w.tracker_signals.join(", ").replaceAll("_", " ") + ")" : "(no signal)"}</dd>
+    </dl>
+    <h3>Fingerprint breakdown</h3>
+    <div class="bars">${Object.entries(PARTS).map(([k, [t, max]]) => { const v = w.fp_parts[k] || 0;
+      return `<div class="bar"><span>${t}</span><span class="track"><span class="fill ${v ? "" : "zero"}" style="display:block;width:${v / max * 100}%"></span></span><span class="num">${v}/${max}</span></div>`; }).join("")}</div>
+    <h3>Buys on this market</h3>
+    <div class="tlist">${w.trades.map(t => `<div><span>${utc(t.ts).slice(5)}</span><span>${fmt$(t.usd)} @ ${Math.round(t.price * 100)}¢</span><span class="hint">${hrs((c.news_ts - t.ts) / 3600)} before</span></div>`).join("")}</div>
+    <h3 style="margin-top:12px">Other markets it traded</h3>
+    <div class="tlist">${w.other_markets.filter(o => o.cond !== c.market.condition).map(o => `<div><span style="white-space:normal">${o.themed ? "● " : ""}${o.title}</span><span>${fmtK(o.usd)}</span><span></span></div>`).join("") || '<div><span class="hint">none: this was its only market</span></div>'}</div>`;
+}
+
+function renderMethod() {
+  $("#method").innerHTML = `
+    <li><b>Tracker:</b> a replica of the scoring in <a href="https://github.com/pselamy/polymarket-insider-tracker" target="_blank" rel="noopener">pselamy/polymarket-insider-tracker</a>: new wallet (&lt;48 h, bet ≥ $1k), bet ≥ 2% of the market's 24 h volume, niche market (&lt; $50k a day). Weights 0.40 / 0.35 / 0.25, ×1.2 for two signals, alert at 0.80. Its on-chain nonce and order-book checks are left out, so it can score slightly lower here than live.</li>
+    <li><b>Fingerprint v2</b> uses only what is visible before the news: new account (&lt;2 days 30, &lt;7 days 25), bet size (≥ $10k 25, ≥ $5k 12), single theme (≥ 80% of its markets 15), long-shot price (≤ 25¢ 10), split into 3+ buys 10, warm-up bets in related markets 10. Alert at 70.</li>
+    <li>Version 1 also scored "bought in the last 24 h before the news". That signal separates real cases from controls perfectly, but nobody knows the news time in advance, so v2 leaves it out and the table shows it as "Before news".</li>
+    <li>Account age comes from the Polymarket join date. Themes are matched on market titles. Funding sources (which exchange paid for the wallet) are not traced yet; that is the next step and what Bubblemaps uses to tie clusters together.</li>
+    <li>The Iran news time is the moment the market itself jumped above 90¢, because no exact public timestamp exists for the first strike reports. Maduro: first explosions reported in Caracas. Nobel: the official announcement.</li>
+    <li>Data: Polymarket Data API v2 and CLOB price history, public and read-only, pulled ${utc(DATA.generated)}. A high score is a lead to investigate, not proof: several flagged wallets turned out to be long-time themed traders.</li>`;
+}
+
+renderVerdict(); renderCase(); renderMethod();
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { const c = DATA.cases[caseIdx]; drawChart(c); drawMap(c); }, 200); });
+</script>
