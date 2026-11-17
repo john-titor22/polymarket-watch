@@ -8,6 +8,7 @@
 Local only (127.0.0.1), read-only, public data.
 """
 import json
+import os
 import threading
 import time
 from collections import deque
@@ -19,8 +20,10 @@ import live
 from scan import D, get
 
 ROOT = Path(__file__).parent
-DATA = ROOT / "data"
-PORT = 7790
+DATA = ROOT / "data"                                        # backtest + funding (shipped with the code)
+RUNTIME = Path(os.environ.get("DATA_DIR", ROOT / "data"))   # live.json, wallet cache
+PORT = int(os.environ.get("PORT", 7790))
+HOST = os.environ.get("HOST", "127.0.0.1")
 STATE = {"live": None, "pulses": deque(maxlen=400), "seen": deque(maxlen=4000), "status": "starting"}
 LOCK = threading.Lock()
 PLACES = {"maduro": ("Venezuela", 10.5, -66.9), "iran": ("Iran", 35.7, 51.4), "nobel": ("Norway", 59.9, 10.75),
@@ -29,7 +32,7 @@ PLACES = {"maduro": ("Venezuela", 10.5, -66.9), "iran": ("Iran", 35.7, 51.4), "n
 
 def load_live():
     try:
-        return json.loads((DATA / "live.json").read_text(encoding="utf-8"))
+        return json.loads((RUNTIME / "live.json").read_text(encoding="utf-8"))
     except Exception:
         return None
 
@@ -138,5 +141,5 @@ if __name__ == "__main__":
     STATE["live"] = load_live()
     threading.Thread(target=refresher, daemon=True).start()
     threading.Thread(target=pulser, daemon=True).start()
-    print(f"Polymarket Watch on http://127.0.0.1:{PORT}")
-    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    print(f"Polymarket Watch on http://{HOST}:{PORT}", flush=True)
+    ThreadingHTTPServer((HOST, PORT), H).serve_forever()

@@ -1,0 +1,13 @@
+services:
+  polymarket-watch:
+    build: .
+    container_name: polymarket-watch
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4370:7790"
+    env_file:
+      - path: .env          # ETHERSCAN_API_KEY=... (optional, gitignored)
+        required: false
+    volumes:
+      - ./runtime:/runtime  # live watchlist + wallet cache
+    mem_limit: 512m

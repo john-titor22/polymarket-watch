@@ -5,6 +5,7 @@ scored by fingerprint v2 (the one that caught the Maduro wallet). Writes data/li
 """
 import json
 import math
+import os
 import re
 import time
 from collections import defaultdict
@@ -13,7 +14,7 @@ from pathlib import Path
 import geo
 from scan import D, G, get
 
-OUT = Path(__file__).parent / "data"
+OUT = Path(os.environ.get("DATA_DIR", Path(__file__).parent / "data"))
 TAGS = ["geopolitics", "world", "middle-east", "military", "ukraine", "russia", "venezuela", "iran", "israel",
         "china", "foreign-policy", "global-elections"]
 LONGSHOT = 0.25          # an outcome priced at or under 25 cents

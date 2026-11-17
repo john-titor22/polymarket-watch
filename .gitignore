@@ -4,3 +4,5 @@ data/wallet_cache.json
 data/serve.log
 data/serve.err
 data/live.json
+.env
+runtime/
