@@ -138,6 +138,7 @@ class H(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    RUNTIME.mkdir(parents=True, exist_ok=True)
     STATE["live"] = load_live()
     threading.Thread(target=refresher, daemon=True).start()
     threading.Thread(target=pulser, daemon=True).start()
