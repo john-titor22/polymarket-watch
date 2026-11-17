@@ -1,0 +1,142 @@
+"""Polymarket Watch: local server for the live 3D globe.
+
+    python serve.py            -> http://127.0.0.1:7790
+
+- every 10 min: live.refresh() (open world-event markets, scored long-shot buyers) -> /api/live
+- every 15 s:   newest trades >= $500 across Polymarket, kept when they hit a market on the map -> /api/pulses
+- /api/cases:   the backtest cases + funding links, pinned on the globe as reference
+Local only (127.0.0.1), read-only, public data.
+"""
+import json
+import threading
+import time
+from collections import deque
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import live
+from scan import D, get
+
+ROOT = Path(__file__).parent
+DATA = ROOT / "data"
+PORT = 7790
+STATE = {"live": None, "pulses": deque(maxlen=400), "seen": deque(maxlen=4000), "status": "starting"}
+LOCK = threading.Lock()
+PLACES = {"maduro": ("Venezuela", 10.5, -66.9), "iran": ("Iran", 35.7, 51.4), "nobel": ("Norway", 59.9, 10.75),
+          "ctrl-maduro": ("Venezuela", 10.5, -66.9), "ctrl-iran": ("Iran", 35.7, 51.4)}
+
+
+def load_live():
+    try:
+        return json.loads((DATA / "live.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def refresher():
+    while True:
+        try:
+            STATE["status"] = "refreshing watchlist"
+            data = live.refresh()
+            with LOCK:
+                STATE["live"] = data
+            STATE["status"] = "ok"
+        except Exception as e:
+            STATE["status"] = f"refresh failed: {e}"
+        time.sleep(600)
+
+
+def pulser():
+    while True:
+        try:
+            d = STATE["live"]
+            if d:
+                where = {m["cond"]: m for m in d["markets"] if m["lat"] is not None}
+                fp = {w["wallet"]: w["fingerprint"] for m in d["markets"] for w in m["wallets"]}
+                r = get(D, "/trades", limit=500, filter_type="CASH", filter_amount=500)
+                for t in reversed(r["data"]):
+                    key = t.get("transaction_hash", "") + t["proxy_wallet"] + str(t["timestamp"])
+                    m = where.get(t["condition_id"])
+                    if not m or key in STATE["seen"]:
+                        continue
+                    STATE["seen"].append(key)
+                    name = t.get("name") or ""
+                    with LOCK:
+                        STATE["pulses"].append({
+                            "ts": t["timestamp"], "cond": t["condition_id"], "lat": m["lat"], "lon": m["lon"],
+                            "place": m["place"], "question": m["question"], "side": t["side"], "outcome": t["outcome"],
+                            "price": t["price"], "usd": round(t["size"] * t["price"], 2), "wallet": t["proxy_wallet"],
+                            "name": "" if name.startswith("0x") else name, "fp": fp.get(t["proxy_wallet"])})
+        except Exception as e:
+            STATE["status"] = f"pulse error: {e}"
+        time.sleep(15)
+
+
+def cases():
+    try:
+        bt = json.loads((DATA / "backtest.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {"cases": [], "links": []}
+    try:
+        fu = json.loads((DATA / "funding.json").read_text(encoding="utf-8"))
+    except Exception:
+        fu = {"links": []}
+    home = {}
+    out = []
+    for c in bt["cases"]:
+        place, lat, lon = PLACES.get(c["id"], ("?", 0, 0))
+        top = [w for w in c["wallets"] if w["fp_alert"]]
+        for w in c["wallets"]:
+            home.setdefault(w["wallet"], (lat, lon, c["title"], w["name"] or w["pseudonym"]))
+        out.append({"id": c["id"], "title": c["title"], "control": c["control"], "status": c["status"], "place": place,
+                    "lat": lat, "lon": lon, "news_ts": c["news_ts"], "flagged": len(top), "market": c["market"]["question"],
+                    "won": round(sum(w["profit_if_held"] for w in top))})
+    links = []
+    for l in fu["links"]:
+        if l["a"] in home and l["b"] in home and home[l["a"]][:2] != home[l["b"]][:2]:
+            a, b = home[l["a"]], home[l["b"]]
+            links.append({"from": [a[0], a[1]], "to": [b[0], b[1]], "a": a[3], "b": b[3], "a_case": a[2], "b_case": b[2],
+                          "via": l["via"]})
+    return {"cases": [c for c in out if not c["control"]], "links": links}
+
+
+class H(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=str(ROOT / "web"), **kw)
+
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if u.path == "/":
+            self.path = "/globe.html"
+            return super().do_GET()
+        if u.path == "/api/live":
+            with LOCK:
+                return self._json({"status": STATE["status"], **(STATE["live"] or {"markets": [], "generated": 0})})
+        if u.path == "/api/pulses":
+            since = int(parse_qs(u.query).get("since", ["0"])[0])
+            with LOCK:
+                return self._json([p for p in STATE["pulses"] if p["ts"] > since])
+        if u.path == "/api/cases":
+            return self._json(cases())
+        return super().do_GET()
+
+
+if __name__ == "__main__":
+    STATE["live"] = load_live()
+    threading.Thread(target=refresher, daemon=True).start()
+    threading.Thread(target=pulser, daemon=True).start()
+    print(f"Polymarket Watch on http://127.0.0.1:{PORT}")
+    ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

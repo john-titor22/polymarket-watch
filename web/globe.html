@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polymarket Watch</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: an ops-room screen. The globe owns the room; a right rail lists hot zones, the selected market's
+   dossier and the live bet feed. Deliberately one dark theme (a globe in space, matching the lab HUD). */
+:root {
+  --bg: #050b12; --rail: #0a1520; --panel: #0e1b28; --line: #1c3142; --ink: #d8e7f0; --muted: #7d95a6;
+  --cyan: #5fd4ff; --warn: #f2b84b; --alert: #ff6a3d; --case: #b48cff; --calm: #4c6578;
+  --display: "Archivo", "Bahnschrift", "Arial Narrow", sans-serif;
+  --body: "Inter", system-ui, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box }
+html, body { height: 100%; margin: 0 }
+body { background: var(--bg); color: var(--ink); font: 13px/1.45 var(--body); overflow: hidden }
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 420px; height: 100% }
+@media (max-width: 900px) { body { overflow: auto } .app { grid-template-columns: 1fr; height: auto } #globe { height: 70vh } }
+#globe { position: relative; min-width: 0; overflow: hidden;
+  background: radial-gradient(ellipse at 45% 50%, #0b2133 0%, #050b12 62%) }
+.hud, .status, .legend { z-index: 2 }
+.hud { position: absolute; left: 18px; top: 16px; pointer-events: none; max-width: 60% }
+.hud h1 { font: 800 30px/1 var(--display); font-stretch: 80%; letter-spacing: .02em; margin: 0; text-transform: uppercase }
+.hud .sub { font: 500 11px var(--mono); color: var(--muted); letter-spacing: .14em; text-transform: uppercase; margin-top: 6px }
+.status { position: absolute; left: 18px; bottom: 16px; font: 12px var(--mono); color: var(--muted); display: flex; gap: 16px; flex-wrap: wrap; pointer-events: none }
+.live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--alert); margin-right: 6px; animation: blink 1.6s infinite }
+@keyframes blink { 50% { opacity: .25 } }
+.legend { position: absolute; right: 16px; bottom: 16px; font: 11px var(--mono); color: var(--muted); display: grid; gap: 4px; background: rgba(5,11,18,.6); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px }
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: -1px }
+.rail { background: var(--rail); border-left: 1px solid var(--line); overflow-y: auto; padding: 16px; display: grid; gap: 14px; align-content: start }
+h2 { font: 700 13px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px }
+.stat b { display: block; font: 600 20px var(--mono); font-variant-numeric: tabular-nums }
+.stat span { font: 10px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .1em }
+.zones { display: grid; gap: 6px }
+.zone { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; text-align: left; color: inherit; font: inherit; width: 100% }
+.zone:hover, .zone.on { border-color: var(--cyan) }
+.zone:focus-visible, .mk:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px }
+.zone .nm { font: 600 14px var(--display); font-stretch: 90% }
+.zone .q { grid-column: 1 / -1; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.score { font: 600 12px var(--mono); padding: 1px 6px; border-radius: 4px; align-self: center }
+.s-alert { background: var(--alert); color: #1a0700 }
+.s-warn { border: 1px solid var(--warn); color: var(--warn) }
+.s-calm { color: var(--muted); border: 1px solid var(--line) }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px }
+.mk { padding: 8px 0; border-bottom: 1px solid var(--line); cursor: pointer }
+.mk:last-child { border-bottom: 0 }
+.mk .t { font-weight: 600 }
+.mk .m { font: 11px var(--mono); color: var(--muted) }
+.mk.on .t { color: var(--cyan) }
+.dossier h3 { font: 700 18px/1.2 var(--display); font-stretch: 88%; margin: 0 0 4px }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 10px 0; font-size: 12px }
+.kv dt { color: var(--muted) } .kv dd { margin: 0; font-family: var(--mono) }
+table { width: 100%; border-collapse: collapse; font: 12px var(--mono) }
+th { text-align: left; color: var(--muted); font-weight: 500; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; padding: 4px 4px; border-bottom: 1px solid var(--line) }
+td { padding: 5px 4px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums }
+td:not(:first-child), th:not(:first-child) { text-align: right }
+a { color: var(--cyan) }
+.feed { display: grid; gap: 4px; max-height: 300px; overflow-y: auto }
+.ev { display: grid; grid-template-columns: 52px 1fr auto; gap: 8px; font: 11px var(--mono); padding: 5px 6px; border-radius: 6px; background: var(--panel); cursor: pointer }
+.ev .q { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--body) }
+.ev.hot { box-shadow: inset 3px 0 0 var(--alert) }
+.ev.new { animation: flash 1.2s }
+@keyframes flash { from { background: #1f3a4f } }
+.muted { color: var(--muted) }
+.empty { color: var(--muted); font-size: 12px; padding: 6px 0 }
+.casechip { font: 11px var(--mono); color: var(--case) }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="globe">
+    <div id="gl" style="position:absolute;inset:0"></div>
+    <div class="hud">
+      <h1>Polymarket Watch</h1>
+      <div class="sub">Open world-event markets · long-shot money · fingerprint v2</div>
+    </div>
+    <div class="status"><span><span class="live-dot"></span><span id="st">connecting…</span></span><span id="upd"></span></div>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--alert)"></span>wallet score ≥ 70 (alert)</span>
+      <span><span class="sw" style="background:var(--warn)"></span>score 40–69 (watch)</span>
+      <span><span class="sw" style="background:var(--cyan)"></span>active market, no suspect</span>
+      <span><span class="sw" style="background:var(--case)"></span>known insider case</span>
+      <span class="muted">bar height = heat · rings = live bets ≥ $500</span>
+    </div>
+  </div>
+  <aside class="rail">
+    <div class="stats">
+      <div class="stat"><b id="sMk">–</b><span>markets</span></div>
+      <div class="stat"><b id="sWatch">–</b><span>watch</span></div>
+      <div class="stat"><b id="sAlert">–</b><span>alerts</span></div>
+    </div>
+    <section><h2>Hot zones</h2><div class="zones" id="zones"></div></section>
+    <section class="panel dossier" id="dossier"><div class="empty">Click a zone or a bar on the globe to open its markets.</div></section>
+    <section><h2>Live bets ≥ $500</h2><div class="feed" id="feed"><div class="empty">Waiting for the next bet on a mapped market…</div></div></section>
+    <section class="panel"><h2>Known cases</h2><div id="cases" class="empty">loading…</div></section>
+  </aside>
+</div>
+
+<script src="vendor/globe.gl.min.js"></script>
+<script src="vendor/topojson-client.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const C = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const tier = s => s >= 70 ? "alert" : s >= 40 ? "warn" : "calm";
+const fmt$ = v => "$" + Math.round(v).toLocaleString("en-US");
+const fmtK = v => v >= 1e6 ? "$" + (v / 1e6).toFixed(1) + "M" : v >= 1000 ? "$" + (v / 1000).toFixed(1) + "k" : "$" + Math.round(v);
+const ago = ts => { const s = Date.now() / 1000 - ts; return s < 90 ? Math.round(s) + "s" : s < 5400 ? Math.round(s / 60) + "m" : (s / 3600).toFixed(1) + "h"; };
+const short = w => w.slice(0, 6) + "…" + w.slice(-4);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+let LIVE = null, zones = [], selZone = null, selCond = null, lastPulse = Math.floor(Date.now() / 1000) - 1800, rings = [];
+const el = $("#gl");   // the globe library clears its container, so it gets a layer of its own
+const globe = Globe()(el)
+  .backgroundColor("rgba(0,0,0,0)")
+  .showAtmosphere(true).atmosphereColor(C("--cyan")).atmosphereAltitude(0.18)
+  .width(el.clientWidth).height(el.clientHeight);
+globe.globeMaterial().color.set("#071725");
+globe.globeMaterial().emissive.set("#04101b");
+globe.controls().autoRotate = true;
+globe.controls().autoRotateSpeed = 0.35;
+globe.pointOfView({ lat: 28, lng: 20, altitude: 2.3 });
+
+fetch("vendor/countries-110m.json").then(r => r.json()).then(topo => {
+  const countries = topojson.feature(topo, topo.objects.countries).features;
+  globe.hexPolygonsData(countries).hexPolygonResolution(3).hexPolygonMargin(0.35)
+    .hexPolygonUseDots(true).hexPolygonColor(() => "#1f4a63");
+});
+
+const zoneColor = z => z.top >= 70 ? C("--alert") : z.top >= 40 ? C("--warn") : C("--cyan");
+globe.pointsData([]).pointLat("lat").pointLng("lon").pointsMerge(false)
+  .pointAltitude(z => 0.02 + Math.min(0.55, z.heat / 160))
+  .pointRadius(z => 0.35 + Math.min(1.1, Math.sqrt(z.n) / 5))
+  .pointColor(zoneColor)
+  .pointLabel(z => `<div style="font:12px IBM Plex Mono,monospace;background:#0e1b28;border:1px solid #1c3142;padding:6px 8px;border-radius:6px;color:#d8e7f0">
+     <b style="font-family:Archivo,sans-serif;font-size:14px">${esc(z.place)}</b><br>${z.n} open markets · top wallet score ${z.top}<br>
+     long-shot money 24h ${fmtK(z.ls24)}${z.alerts ? `<br><span style="color:${C("--alert")}">${z.alerts} wallet alert${z.alerts > 1 ? "s" : ""}</span>` : ""}</div>`)
+  .onPointClick(z => openZone(z.place, true));
+globe.ringsData([]).ringLat("lat").ringLng("lon").ringAltitude(0.003)
+  .ringColor(r => t => r.hot ? `rgba(255,106,61,${1 - t})` : `rgba(95,212,255,${0.9 - t * 0.9})`)
+  .ringMaxRadius(r => r.size).ringPropagationSpeed(r => r.hot ? 2.2 : 1.4).ringRepeatPeriod(r => r.hot ? 700 : 1400);
+globe.labelsData([]).labelLat("lat").labelLng("lon").labelText(c => "◆ " + c.title).labelColor(() => C("--case"))
+  .labelSize(0.9).labelDotRadius(0.45).labelAltitude(0.012).labelResolution(2)
+  .labelLabel(c => `<div style="font:12px IBM Plex Mono,monospace;background:#0e1b28;border:1px solid #b48cff;padding:6px 8px;border-radius:6px;color:#d8e7f0;max-width:280px">
+     <b style="color:#b48cff">Known case: ${esc(c.title)}</b><br>${esc(c.status)}<br>${c.flagged} wallets flagged by fingerprint v2</div>`);
+globe.arcsData([]).arcStartLat(a => a.from[0]).arcStartLng(a => a.from[1]).arcEndLat(a => a.to[0]).arcEndLng(a => a.to[1])
+  .arcColor(() => [C("--case"), C("--alert")]).arcStroke(0.5).arcDashLength(0.35).arcDashGap(0.2).arcDashAnimateTime(2600).arcAltitudeAutoScale(0.45)
+  .arcLabel(a => `<div style="font:12px IBM Plex Mono,monospace;background:#0e1b28;border:1px solid #b48cff;padding:6px 8px;border-radius:6px;color:#d8e7f0;max-width:300px">
+     <b>Same funder</b><br>${esc(a.a)} (${esc(a.a_case)})<br>↔ ${esc(a.b)} (${esc(a.b_case)})<br>both paid by personal wallet ${short(a.via)}</div>`);
+addEventListener("resize", () => globe.width(el.clientWidth).height(el.clientHeight));
+el.addEventListener("pointerdown", () => { globe.controls().autoRotate = false; });
+
+function buildZones(markets) {
+  const by = {};
+  for (const m of markets) {
+    if (m.lat == null) continue;
+    const z = by[m.place] ||= { place: m.place, lat: m.lat, lon: m.lon, n: 0, heat: 0, top: 0, alerts: 0, ls24: 0, markets: [] };
+    z.n++; z.heat = Math.max(z.heat, m.heat); z.top = Math.max(z.top, m.top_fp); z.alerts += m.alerts; z.ls24 += m.longshot_usd24; z.markets.push(m);
+  }
+  return Object.values(by).sort((a, b) => b.heat - a.heat || b.ls24 - a.ls24);
+}
+
+function renderStats() {
+  const ms = LIVE.markets;
+  $("#sMk").textContent = ms.length.toLocaleString();
+  $("#sWatch").textContent = ms.reduce((s, m) => s + m.wallets.filter(w => w.fingerprint >= 40 && w.fingerprint < 70).length, 0);
+  $("#sAlert").textContent = ms.reduce((s, m) => s + m.alerts, 0);
+  $("#upd").textContent = LIVE.generated ? "watchlist " + ago(LIVE.generated) + " ago" : "";
+}
+
+function renderZones() {
+  $("#zones").innerHTML = zones.slice(0, 12).map(z => `<button class="zone ${z.place === selZone ? "on" : ""}" data-p="${esc(z.place)}">
+     <span class="nm">${esc(z.place)}</span><span class="score s-${tier(z.top)}">${z.top}</span>
+     <span class="q">${esc(z.markets.slice().sort((a, b) => b.heat - a.heat)[0].question)} · ${z.n} mkts · LS ${fmtK(z.ls24)}</span></button>`).join("")
+    || '<div class="empty">No markets yet: the first scan takes about a minute.</div>';
+  document.querySelectorAll(".zone").forEach(b => b.onclick = () => openZone(b.dataset.p, true));
+}
+
+function openZone(place, fly) {
+  selZone = place; const z = zones.find(z => z.place === place); if (!z) return;
+  if (fly) { globe.controls().autoRotate = false; globe.pointOfView({ lat: z.lat, lng: z.lon, altitude: 1.5 }, 1200); }
+  const ms = z.markets.slice().sort((a, b) => b.heat - a.heat);
+  if (!selCond || !ms.some(m => m.cond === selCond)) selCond = ms[0].cond;
+  renderZones(); renderDossier(z, ms);
+}
+
+function renderDossier(z, ms) {
+  const m = ms.find(m => m.cond === selCond) || ms[0];
+  const ws = m.wallets;
+  $("#dossier").innerHTML = `<h2>${esc(z.place)} · ${ms.length} market${ms.length > 1 ? "s" : ""}</h2>
+    <div style="max-height:190px;overflow-y:auto;margin-bottom:10px">${ms.slice(0, 40).map(k => `<div class="mk ${k.cond === m.cond ? "on" : ""}" data-c="${k.cond}" tabindex="0">
+      <div class="t">${esc(k.question)}</div><div class="m">score ${k.top_fp} · LS 24h ${fmtK(k.longshot_usd24)} · vol 24h ${fmtK(k.volume24)}</div></div>`).join("")}</div>
+    <h3>${esc(m.question)}</h3>
+    <a href="https://polymarket.com/event/${m.event_slug}" target="_blank" rel="noopener">open on Polymarket ↗</a>
+    <dl class="kv">
+      <dt>Long shots</dt><dd>${m.longshots.length ? m.longshots.map(([o, p]) => `${esc(o)} ${Math.round(p * 100)}¢`).join(" · ") : "none under 25¢"}</dd>
+      <dt>Long-shot money</dt><dd>${fmt$(m.longshot_usd24)} in 24h · ${fmt$(m.longshot_usd6)} in 6h${m.surge != null && m.surge >= 0.6 ? ` <span style="color:${C("--alert")}">surge</span>` : ""}</dd>
+      <dt>All trading 24h</dt><dd>${fmt$(m.usd24)} in ${m.trades24} trades ≥ $200</dd>
+      <dt>Ends</dt><dd>${esc(m.end || "?")}</dd>
+    </dl>
+    ${ws.length ? `<table><thead><tr><th>Wallet</th><th>Score</th><th>Bet</th><th>Avg</th><th>Age</th><th>Theme</th></tr></thead><tbody>
+      ${ws.map(w => `<tr><td><a href="https://polymarket.com/profile/${w.wallet}" target="_blank" rel="noopener">${esc((w.name || w.pseudonym || short(w.wallet)).slice(0, 16))}</a></td>
+        <td><span class="score s-${tier(w.fingerprint)}">${w.fingerprint}</span></td><td>${fmtK(w.spent)}</td><td>${Math.round(w.avg_price * 100)}¢</td>
+        <td>${w.age_days == null ? "?" : w.age_days < 2 ? Math.round(w.age_days * 24) + "h" : Math.round(w.age_days) + "d"}</td><td>${Math.round(w.theme_share * 100)}%</td></tr>`).join("")}</tbody></table>`
+      : '<div class="empty">No wallet bought $500+ of a long shot here in the last 48 h.</div>'}`;
+  document.querySelectorAll(".mk").forEach(d => { const go = () => { selCond = d.dataset.c; renderDossier(z, ms); };
+    d.onclick = go; d.onkeydown = e => { if (e.key === "Enter") go(); }; });
+}
+
+async function loadLive() {
+  try {
+    const r = await fetch("/api/live", { cache: "no-store" }); LIVE = await r.json();
+    $("#st").textContent = LIVE.status === "ok" ? "live" : LIVE.status;
+    zones = buildZones(LIVE.markets);
+    globe.pointsData(zones);
+    renderStats(); renderZones();
+    if (selZone) openZone(selZone, false);
+  } catch (e) { $("#st").textContent = "server offline: start serve.py"; }
+}
+
+async function loadPulses() {
+  try {
+    const r = await fetch("/api/pulses?since=" + lastPulse, { cache: "no-store" }); const ps = await r.json();
+    if (!ps.length) return;
+    lastPulse = Math.max(lastPulse, ...ps.map(p => p.ts));
+    const now = Date.now();
+    for (const p of ps) rings.push({ lat: p.lat, lon: p.lon, size: 2 + Math.min(9, Math.sqrt(p.usd) / 12), hot: (p.fp || 0) >= 40, born: now });
+    rings = rings.filter(r => now - r.born < 9000);
+    globe.ringsData(rings);
+    const feed = $("#feed");
+    if (feed.querySelector(".empty")) feed.innerHTML = "";
+    for (const p of ps.slice(-25)) {
+      const d = document.createElement("div");
+      d.className = "ev new" + ((p.fp || 0) >= 40 ? " hot" : "");
+      d.innerHTML = `<span class="muted">${esc(p.place).slice(0, 7)}</span><span class="q" title="${esc(p.question)}">${p.side === "BUY" ? "▲" : "▼"} ${esc(p.outcome)} ${Math.round(p.price * 100)}¢ · ${esc(p.question)}</span><span>${fmtK(p.usd)}</span>`;
+      d.onclick = () => { selCond = p.cond; openZone(p.place, true); };
+      feed.prepend(d);
+    }
+    while (feed.children.length > 60) feed.lastChild.remove();
+  } catch (e) {}
+}
+setInterval(() => { rings = rings.filter(r => Date.now() - r.born < 9000); globe.ringsData(rings); }, 3000);
+
+async function loadCases() {
+  try {
+    const d = await (await fetch("/api/cases")).json();
+    globe.labelsData(d.cases); globe.arcsData(d.links);
+    $("#cases").className = "";
+    $("#cases").innerHTML = d.cases.map(c => `<div class="mk" data-lat="${c.lat}" data-lon="${c.lon}" tabindex="0"><div class="t casechip">◆ ${esc(c.title)}</div>
+      <div class="m">${esc(c.status)} · ${c.flagged} flagged wallets</div></div>`).join("")
+      + d.links.map(l => `<div class="mk"><div class="t" style="color:var(--alert)">↔ Same funder across cases</div>
+      <div class="m">${esc(l.a)} (${esc(l.a_case)}) and ${esc(l.b)} (${esc(l.b_case)}) were paid by the same personal wallet ${short(l.via)}</div></div>`).join("");
+    document.querySelectorAll("#cases .mk[data-lat]").forEach(d => d.onclick = () => { globe.controls().autoRotate = false;
+      globe.pointOfView({ lat: +d.dataset.lat, lng: +d.dataset.lon, altitude: 1.6 }, 1200); });
+  } catch (e) { $("#cases").textContent = "unavailable"; }
+}
+
+loadLive(); loadCases(); loadPulses();
+setInterval(loadLive, 60000); setInterval(loadPulses, 10000);
+setInterval(() => LIVE && renderStats(), 30000);
+</script>
+</body>
+</html>

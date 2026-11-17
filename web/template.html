@@ -395,6 +395,13 @@ function renderDossier(c, w) {
       <dt>Last buy</dt><dd>${hrs(w.hours_before_news)} before the ${before}</dd>
       <dt>Tracker score</dt><dd>${w.tracker_max.toFixed(2)} ${w.tracker_signals.length ? "(" + w.tracker_signals.join(", ").replaceAll("_", " ") + ")" : "(no signal)"}</dd>
     </dl>
+    ${w.funding ? `<h3>Funding trail</h3><dl>
+      <dt>Deposits seen</dt><dd>${w.funding.deposits}${w.funding.first_deposit ? ", first on " + utc(w.funding.first_deposit).slice(0, 10) : ""}</dd>
+      <dt>First money to first bet</dt><dd>${w.funding.hours_first_money_to_bet == null ? "n/a" : hrs(w.funding.hours_first_money_to_bet)}</dd>
+      <dt>Shared funders</dt><dd>${Object.keys(w.funding.shared).length ? Object.entries(w.funding.shared).map(([a, s]) =>
+        `${short(a)} (${s.kind === "personal" ? "<b style='color:var(--alert)'>personal wallet</b>" : s.kind === "hub" ? "relayer / exchange" : "contract"}, +${s.shared_with} other wallet${s.shared_with > 1 ? "s" : ""})`).join("<br>") : "none in our set"}</dd>
+      ${w.funding.same_owner.length ? `<dt>Same funder as</dt><dd style="color:var(--alert)">${w.funding.same_owner.map(o => { const k = DATA.cases.flatMap(c => c.wallets.map(x => [c, x])).find(([c, x]) => x.wallet === o); return k ? label(k[1]) + " (" + k[0].title + ")" : short(o); }).join(", ")}</dd>` : ""}
+    </dl>` : ""}
     <h3>Fingerprint breakdown</h3>
     <div class="bars">${Object.entries(PARTS).map(([k, [t, max]]) => { const v = w.fp_parts[k] || 0;
       return `<div class="bar"><span>${t}</span><span class="track"><span class="fill ${v ? "" : "zero"}" style="display:block;width:${v / max * 100}%"></span></span><span class="num">${v}/${max}</span></div>`; }).join("")}</div>
@@ -409,7 +416,8 @@ function renderMethod() {
     <li><b>Tracker:</b> a replica of the scoring in <a href="https://github.com/pselamy/polymarket-insider-tracker" target="_blank" rel="noopener">pselamy/polymarket-insider-tracker</a>: new wallet (&lt;48 h, bet ≥ $1k), bet ≥ 2% of the market's 24 h volume, niche market (&lt; $50k a day). Weights 0.40 / 0.35 / 0.25, ×1.2 for two signals, alert at 0.80. Its on-chain nonce and order-book checks are left out, so it can score slightly lower here than live.</li>
     <li><b>Fingerprint v2</b> uses only what is visible before the news: new account (&lt;2 days 30, &lt;7 days 25), bet size (≥ $10k 25, ≥ $5k 12), single theme (≥ 80% of its markets 15), long-shot price (≤ 25¢ 10), split into 3+ buys 10, warm-up bets in related markets 10. Alert at 70.</li>
     <li>Version 1 also scored "bought in the last 24 h before the news". That signal separates real cases from controls perfectly, but nobody knows the news time in advance, so v2 leaves it out and the table shows it as "Before news".</li>
-    <li>Account age comes from the Polymarket join date. Themes are matched on market titles. Funding sources (which exchange paid for the wallet) are not traced yet; that is the next step and what Bubblemaps uses to tie clusters together.</li>
+    <li>Account age comes from the Polymarket join date. Themes are matched on market titles.</li>
+    <li><b>Funding trail:</b> each top wallet's deposits were decoded on Polygon to see who sent the money. Shared relayers, routers and busy exchange wallets fund thousands of people, so they don't link anyone; only a <i>personal</i> wallet funding two of our wallets does. One such link exists: MisTKy (Iran strike) and DerDon (Maduro) were paid by the same personal wallet. Free public nodes only allow one hop, so the trail stops there.</li>
     <li>The Iran news time is the moment the market itself jumped above 90¢, because no exact public timestamp exists for the first strike reports. Maduro: first explosions reported in Caracas. Nobel: the official announcement.</li>
     <li>Data: Polymarket Data API v2 and CLOB price history, public and read-only, pulled ${utc(DATA.generated)}. A high score is a lead to investigate, not proof: several flagged wallets turned out to be long-time themed traders.</li>`;
 }
