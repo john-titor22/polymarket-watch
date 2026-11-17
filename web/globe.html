@@ -146,7 +146,7 @@ globe.pointsData([]).pointLat("lat").pointLng("lon").pointsMerge(false)
 globe.ringsData([]).ringLat("lat").ringLng("lon").ringAltitude(0.003)
   .ringColor(r => t => r.hot ? `rgba(255,106,61,${1 - t})` : `rgba(95,212,255,${0.9 - t * 0.9})`)
   .ringMaxRadius(r => r.size).ringPropagationSpeed(r => r.hot ? 2.2 : 1.4).ringRepeatPeriod(r => r.hot ? 700 : 1400);
-globe.labelsData([]).labelLat("lat").labelLng("lon").labelText(c => "◆ " + c.title).labelColor(() => C("--case"))
+globe.labelsData([]).labelLat("lat").labelLng("lon").labelText(c => "CASE: " + c.title).labelColor(() => C("--case"))
   .labelSize(0.9).labelDotRadius(0.45).labelAltitude(0.012).labelResolution(2)
   .labelLabel(c => `<div style="font:12px IBM Plex Mono,monospace;background:#0e1b28;border:1px solid #b48cff;padding:6px 8px;border-radius:6px;color:#d8e7f0;max-width:280px">
      <b style="color:#b48cff">Known case: ${esc(c.title)}</b><br>${esc(c.status)}<br>${c.flagged} wallets flagged by fingerprint v2</div>`);
