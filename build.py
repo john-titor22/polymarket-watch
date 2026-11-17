@@ -28,7 +28,8 @@ for c in data["cases"]:
         w["funding"] = {"deposits": len(f["deposits"]), "first_deposit": f["first_deposit"],
                         "hours_first_money_to_bet": f["hours_first_deposit_to_bet"], "funded_before_bet": f["funded_before_bet"],
                         "shared": funders,
-                        "same_owner": [l["b"] if l["a"] == w["wallet"] else l["a"] for l in fu["links"] if w["wallet"] in (l["a"], l["b"])]}
+                        "same_owner": [l["b"] if l["a"] == w["wallet"] else l["a"] for l in fu["links"]
+                                       if w["wallet"] in (l["a"], l["b"]) and not l.get("weak")]}
 data["funding_note"] = fu.get("note", "")
 blob = json.dumps(data, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
 html = (ROOT / "web/template.html").read_text(encoding="utf-8").replace("__DATA__", blob)

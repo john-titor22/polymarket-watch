@@ -6,3 +6,4 @@ data/serve.err
 data/live.json
 .env
 runtime/
+data/etherscan_cache.json

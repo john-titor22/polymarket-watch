@@ -151,9 +151,9 @@ globe.labelsData([]).labelLat("lat").labelLng("lon").labelText(c => "CASE: " + c
   .labelLabel(c => `<div style="font:12px IBM Plex Mono,monospace;background:#0e1b28;border:1px solid #b48cff;padding:6px 8px;border-radius:6px;color:#d8e7f0;max-width:280px">
      <b style="color:#b48cff">Known case: ${esc(c.title)}</b><br>${esc(c.status)}<br>${c.flagged} wallets flagged by fingerprint v2</div>`);
 globe.arcsData([]).arcStartLat(a => a.from[0]).arcStartLng(a => a.from[1]).arcEndLat(a => a.to[0]).arcEndLng(a => a.to[1])
-  .arcColor(() => [C("--case"), C("--alert")]).arcStroke(0.5).arcDashLength(0.35).arcDashGap(0.2).arcDashAnimateTime(2600).arcAltitudeAutoScale(0.45)
+  .arcColor(a => a.weak ? ["rgba(150,160,175,.45)", "rgba(150,160,175,.45)"] : [C("--case"), C("--alert")]).arcStroke(a => a.weak ? 0.25 : 0.5).arcDashLength(0.35).arcDashGap(0.2).arcDashAnimateTime(2600).arcAltitudeAutoScale(0.45)
   .arcLabel(a => `<div style="font:12px IBM Plex Mono,monospace;background:#0e1b28;border:1px solid #b48cff;padding:6px 8px;border-radius:6px;color:#d8e7f0;max-width:300px">
-     <b>Same funder</b><br>${esc(a.a)} (${esc(a.a_case)})<br>↔ ${esc(a.b)} (${esc(a.b_case)})<br>both paid by personal wallet ${short(a.via)}</div>`);
+     <b>${a.weak ? "Weak lead" : "Same funder"}</b><br>${esc(a.a)} (${esc(a.a_case)})<br>↔ ${esc(a.b)} (${esc(a.b_case)})<br>${a.weak ? esc(a.why) : "both paid by personal wallet " + short(a.via) + " (" + a.hops + " hop" + (a.hops > 1 ? "s" : "") + " up)"}</div>`);
 addEventListener("resize", () => globe.width(el.clientWidth).height(el.clientHeight));
 el.addEventListener("pointerdown", () => { globe.controls().autoRotate = false; });
 
@@ -255,8 +255,8 @@ async function loadCases() {
     $("#cases").className = "";
     $("#cases").innerHTML = d.cases.map(c => `<div class="mk" data-lat="${c.lat}" data-lon="${c.lon}" tabindex="0"><div class="t casechip">◆ ${esc(c.title)}</div>
       <div class="m">${esc(c.status)} · ${c.flagged} flagged wallets</div></div>`).join("")
-      + d.links.map(l => `<div class="mk"><div class="t" style="color:var(--alert)">↔ Same funder across cases</div>
-      <div class="m">${esc(l.a)} (${esc(l.a_case)}) and ${esc(l.b)} (${esc(l.b_case)}) were paid by the same personal wallet ${short(l.via)}</div></div>`).join("");
+      + d.links.concat(d.clusters || []).map(l => `<div class="mk"><div class="t" style="color:${l.weak ? "var(--muted)" : "var(--alert)"}">${l.weak ? "↔ Weak lead (downgraded)" : l.a_case === l.b_case ? "↔ Same money source, " + esc(l.a_case) : "↔ Same funder across cases"}</div>
+      <div class="m">${esc(l.a)} and ${esc(l.b)}: ${l.weak ? esc(l.why) : "both paid by personal wallet " + short(l.via) + ", " + l.hops + " hop" + (l.hops > 1 ? "s" : "") + " upstream"}</div></div>`).join("");
     document.querySelectorAll("#cases .mk[data-lat]").forEach(d => d.onclick = () => { globe.controls().autoRotate = false;
       globe.pointOfView({ lat: +d.dataset.lat, lng: +d.dataset.lon, altitude: 1.6 }, 1200); });
   } catch (e) { $("#cases").textContent = "unavailable"; }

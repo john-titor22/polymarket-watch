@@ -95,13 +95,15 @@ def cases():
         out.append({"id": c["id"], "title": c["title"], "control": c["control"], "status": c["status"], "place": place,
                     "lat": lat, "lon": lon, "news_ts": c["news_ts"], "flagged": len(top), "market": c["market"]["question"],
                     "won": round(sum(w["profit_if_held"] for w in top))})
-    links = []
+    links, clusters = [], []
     for l in fu["links"]:
-        if l["a"] in home and l["b"] in home and home[l["a"]][:2] != home[l["b"]][:2]:
-            a, b = home[l["a"]], home[l["b"]]
-            links.append({"from": [a[0], a[1]], "to": [b[0], b[1]], "a": a[3], "b": b[3], "a_case": a[2], "b_case": b[2],
-                          "via": l["via"]})
-    return {"cases": [c for c in out if not c["control"]], "links": links}
+        if l["a"] not in home or l["b"] not in home:
+            continue
+        a, b = home[l["a"]], home[l["b"]]
+        item = {"from": [a[0], a[1]], "to": [b[0], b[1]], "a": a[3], "b": b[3], "a_case": a[2], "b_case": b[2],
+                "via": l["via"], "hops": l.get("depth", 1), "weak": bool(l.get("weak")), "why": l.get("why", "")}
+        (links if a[:2] != b[:2] else clusters).append(item)
+    return {"cases": [c for c in out if not c["control"]], "links": links, "clusters": clusters}
 
 
 class H(SimpleHTTPRequestHandler):
