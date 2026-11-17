@@ -192,7 +192,7 @@ a { color: var(--accent) }
 const DATA = __DATA__;
 const $ = s => document.querySelector(s);
 const fmt$ = v => (v < 0 ? "-$" : "$") + Math.abs(Math.round(v)).toLocaleString("en-US");
-const fmtK = v => Math.abs(v) >= 1000 ? (v < 0 ? "-$" : "$") + (Math.abs(v) / 1000).toFixed(Math.abs(v) >= 100000 ? 0 : 1) + "k" : fmt$(v);
+const fmtK = v => Math.abs(v) >= 1e6 ? (v < 0 ? "-$" : "$") + (Math.abs(v) / 1e6).toFixed(1) + "M" : Math.abs(v) >= 1000 ? (v < 0 ? "-$" : "$") + (Math.abs(v) / 1000).toFixed(Math.abs(v) >= 100000 ? 0 : 1) + "k" : fmt$(v);
 const utc = ts => new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 const short = w => w.slice(0, 6) + "…" + w.slice(-4);
 const label = w => w.name || w.pseudonym || short(w.wallet);
