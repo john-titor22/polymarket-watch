@@ -1,0 +1,261 @@
+{
+ "models": [
+  "qwen2.5:7b-instruct",
+  "qwen3:8b"
+ ],
+ "naming": [
+  {
+   "model": "qwen2.5:7b-instruct",
+   "event": "Next French Presidential Election",
+   "name": "Mélenchon Election Odds",
+   "terms": [
+    "Jean-Luc Mélenchon",
+    "2027 French Presidential Election",
+    "Prediction Markets",
+    "French Politics"
+   ],
+   "kept_after_cleaning": [
+    "Jean-Luc Mélenchon"
+   ],
+   "seconds": 28.5
+  },
+  {
+   "model": "qwen2.5:7b-instruct",
+   "event": "Will the Iranian regime fall before 2027?",
+   "name": "Iran Regime Stability",
+   "terms": [
+    "Iran",
+    "Regime Change",
+    "2027 Prediction Market",
+    "Supreme Leader",
+    "Hardliners",
+    "Moderates"
+   ],
+   "kept_after_cleaning": [
+    "Regime Change",
+    "Supreme Leader",
+    "Hardliners",
+    "Moderates"
+   ],
+   "seconds": 20.0
+  },
+  {
+   "model": "qwen2.5:7b-instruct",
+   "event": "Israel x Iran ceasefire continues through...?",
+   "name": "Israel-Iran Ceasefire",
+   "terms": [
+    "Ceasefire",
+    "Israel",
+    "Iran",
+    "November 22",
+    "Negotiations"
+   ],
+   "kept_after_cleaning": [
+    "Ceasefire",
+    "Negotiations"
+   ],
+   "seconds": 19.8
+  },
+  {
+   "model": "qwen2.5:7b-instruct",
+   "event": "Spain General Election Winner",
+   "name": "Spanish Election Betting",
+   "terms": [
+    "PSOE",
+    "General Election 2026",
+    "Spain Politics",
+    "Prediction Markets",
+    "Seat Count"
+   ],
+   "kept_after_cleaning": [
+    "PSOE",
+    "Seat Count"
+   ],
+   "seconds": 20.2
+  },
+  {
+   "model": "qwen3:8b",
+   "event": "Next French Presidential Election",
+   "name": "Mélenchon 2027 Run",
+   "terms": [
+    "Jean-Luc Mélenchon",
+    "French 2027 Election",
+    "Left Front France",
+    "Presidential Race 2027",
+    "French Politics 2027",
+    "Mélenchon Campaign"
+   ],
+   "kept_after_cleaning": [
+    "Jean-Luc Mélenchon",
+    "Left Front France",
+    "Mélenchon Campaign"
+   ],
+   "seconds": 42.7
+  },
+  {
+   "model": "qwen3:8b",
+   "event": "Will the Iranian regime fall before 2027?",
+   "name": "Iran Regime Stability",
+   "terms": [
+    "Iranian regime",
+    "2027 collapse",
+    "Ayatollah Khamenei",
+    "Iran protests",
+    "regime change",
+    "Middle East stability"
+   ],
+   "kept_after_cleaning": [
+    "Iranian regime",
+    "Ayatollah Khamenei",
+    "Iran protests",
+    "regime change",
+    "Middle East stability"
+   ],
+   "seconds": 28.3
+  },
+  {
+   "model": "qwen3:8b",
+   "event": "Israel x Iran ceasefire continues through...?",
+   "name": "Israel-Iran Ceasefire Extension",
+   "terms": [
+    "Israel-Iran ceasefire",
+    "November 22 ceasefire",
+    "ceasefire negotiations",
+    "Iran-Israel peace talks",
+    "Middle East conflict update",
+    "ceasefire agreement status"
+   ],
+   "kept_after_cleaning": [
+    "Israel-Iran ceasefire",
+    "ceasefire negotiations",
+    "Iran-Israel peace talks",
+    "Middle East conflict update",
+    "ceasefire agreement status"
+   ],
+   "seconds": 29.5
+  },
+  {
+   "model": "qwen3:8b",
+   "event": "Spain General Election Winner",
+   "name": "PSOE Election Prospects 2026",
+   "terms": [
+    "PSOE Spain 2026",
+    "Spanish Election Forecast",
+    "Podemos Alliance Spain",
+    "Sánchez PSOE Leadership",
+    "Spanish Political Polls 2026",
+    "Electoral Map Spain 2026"
+   ],
+   "kept_after_cleaning": [
+    "Spanish Election Forecast",
+    "Podemos Alliance Spain",
+    "Sánchez PSOE Leadership"
+   ],
+   "seconds": 34.5
+  }
+ ],
+ "picking": [
+  {
+   "model": "qwen2.5:7b-instruct",
+   "storyline": "Mélenchon Election Odds",
+   "candidates": [
+    "Attacks on France's Elite Make Mélenchon the Election Wild Card",
+    "Jean-Luc Mélenchon prévient que la France ne peut «en aucun cas» devenir un pays «cobelligérant» en Ukraine, Alice Rufo lui répond",
+    "Nearly 70% of French Jews would consider leaving France if far-left candidate Mélenchon elected president – survey",
+    "Majority of French Jews: Considering leaving if Mélenchon is elected",
+    "🇫🇷 French Presidential Candidate Jean-Luc Mélenchon: France is collapsing under the weight of its broken economy: \"One in three single mothers is poor. One young person under 30 is poor, and one in ten pensioners is poor. So there is at least one thing w"
+   ],
+   "pick": 3,
+   "picked": "Nearly 70% of French Jews would consider leaving France if far-left candidate Mélenchon elected president – survey",
+   "connects": "Nearly 70% of French Jews would consider leaving France if far-left candidate Mélenchon elected president - this highlights potential social and demographic impacts of his election, given his strong anti-elite stance as noted in previous headlines.",
+   "seconds": 55.5
+  },
+  {
+   "model": "qwen2.5:7b-instruct",
+   "storyline": "Iran Regime Stability",
+   "candidates": [
+    "Son of Ousted Shah Says ‘Finish Job’ Against Iranian Regime",
+    "No Amount of Negotiating Will Change the Iranian Regime",
+    "Herzog calls for international coalition against Iranian regime at event with Reza Pahlavi",
+    "Abdollahi: Washington and Tel Aviv Failed to Overthrow the Iranian Regime Despite Military Escalation",
+    "'Our turn to play': Iran hardliners call for breaking US blockade"
+   ],
+   "pick": 5,
+   "picked": "'Our turn to play': Iran hardliners call for breaking US blockade",
+   "connects": "Iran hardliners are calling for breaking US blockade, showing internal dynamics within the regime.",
+   "seconds": 38.7
+  },
+  {
+   "model": "qwen2.5:7b-instruct",
+   "storyline": "Kharg Island Conflict",
+   "candidates": [
+    "A Look at Iran’s Kharg Island and Energy Sector",
+    "Taking Kharg Island Would Pose Risks for US Troops",
+    "Drones and Mines: Taking Kharg Island Would Pose Risks for US Troops"
+   ],
+   "pick": 2,
+   "picked": "Taking Kharg Island Would Pose Risks for US Troops",
+   "connects": "Taking Kharg Island would pose risks for US troops, indicating potential military tensions.",
+   "seconds": 28.5
+  },
+  {
+   "model": "qwen3:8b",
+   "storyline": "Mélenchon Election Odds",
+   "candidates": [
+    "Attacks on France's Elite Make Mélenchon the Election Wild Card",
+    "Jean-Luc Mélenchon prévient que la France ne peut «en aucun cas» devenir un pays «cobelligérant» en Ukraine, Alice Rufo lui répond",
+    "Nearly 70% of French Jews would consider leaving France if far-left candidate Mélenchon elected president – survey",
+    "Majority of French Jews: Considering leaving if Mélenchon is elected",
+    "🇫🇷 French Presidential Candidate Jean-Luc Mélenchon: France is collapsing under the weight of its broken economy: \"One in three single mothers is poor. One young person under 30 is poor, and one in ten pensioners is poor. So there is at least one thing w"
+   ],
+   "pick": 5,
+   "picked": "🇫🇷 French Presidential Candidate Jean-Luc Mélenchon: France is collapsing under the weight of its broken economy: \"One in three single mothers is poor. One young person under 30 is poor, and one in ten pensioners is poor. So there is at least one thing w",
+   "connects": "This headline shows Mélenchon addressing economic issues in France, continuing the storyline of his campaign focusing on anti-elite sentiment and economic hardship, which aligns with his position as a wild card in the election.",
+   "seconds": 64.3
+  },
+  {
+   "model": "qwen3:8b",
+   "storyline": "Iran Regime Stability",
+   "candidates": [
+    "Son of Ousted Shah Says ‘Finish Job’ Against Iranian Regime",
+    "No Amount of Negotiating Will Change the Iranian Regime",
+    "Herzog calls for international coalition against Iranian regime at event with Reza Pahlavi",
+    "Abdollahi: Washington and Tel Aviv Failed to Overthrow the Iranian Regime Despite Military Escalation",
+    "'Our turn to play': Iran hardliners call for breaking US blockade"
+   ],
+   "pick": 3,
+   "picked": "Herzog calls for international coalition against Iranian regime at event with Reza Pahlavi",
+   "connects": "Herzog calling for an international coalition against the Iranian regime follows from the ongoing efforts by external powers to challenge the regime's stability, as seen in previous reports.",
+   "seconds": 51.8
+  },
+  {
+   "model": "qwen3:8b",
+   "storyline": "Kharg Island Conflict",
+   "candidates": [
+    "A Look at Iran’s Kharg Island and Energy Sector",
+    "Taking Kharg Island Would Pose Risks for US Troops",
+    "Drones and Mines: Taking Kharg Island Would Pose Risks for US Troops"
+   ],
+   "pick": 0,
+   "picked": null,
+   "connects": "None of the headlines represent a real new development in the storyline as they are either opinion pieces or not new developments.",
+   "seconds": 36.5
+  }
+ ],
+ "brief": [
+  {
+   "model": "qwen2.5:7b-instruct",
+   "title": "Flagged Money Before Reports on Maduro",
+   "summary": "Before reports of Maduro’s potential ouster, flagged wallets moved $36,188; crowd money surged after news broke.",
+   "bad_numbers": [],
+   "seconds": 110.5
+  },
+  {
+   "model": "qwen3:8b",
+   "title": "Maduro out by January 31, 2026?",
+   "summary": "Price surged after news of Maduro's ousting. Flagged money bought Yes before reports, with last buy 3 hours prior.",
+   "bad_numbers": [],
+   "seconds": 130.1
+  }
+ ]
+}

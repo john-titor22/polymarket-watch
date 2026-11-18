@@ -29,6 +29,7 @@ RUNTIME = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 STATE_F = RUNTIME / "storylines.json"
 OLLAMA = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 MODEL = os.environ.get("STORY_LOCAL_MODEL", "qwen2.5:7b-instruct")
+JUDGE_MODEL = os.environ.get("STORY_JUDGE_MODEL", "qwen3:8b")   # picks the headline: better at saying "none"
 MAX_OPEN, CHECK_EVERY, MAX_POSTS_DAY = 8, 3 * 3600, 3
 DIGEST_HOUR = int(os.environ.get("DIGEST_HOUR", 8))
 UTC_OFFSET = float(os.environ.get("LOCAL_UTC_OFFSET", 1))        # Morocco
@@ -215,7 +216,7 @@ def check_line(line, data, log=print):
                   "Pick the ONE headline that is a real new development in this storyline (not a repeat, not an "
                   "opinion piece, not a different topic), or 0 if none is. Then say in one short sentence how it "
                   "follows from what happened so far. Use only what the headlines say.",
-                  {"pick": {"type": "integer"}, "connects": {"type": "string"}})
+                  {"pick": {"type": "integer"}, "connects": {"type": "string"}}, JUDGE_MODEL)
         pick = int(out.get("pick") or 0)
     except Exception as ex:
         log(f"  [{line['name']}] model failed: {ex}")
