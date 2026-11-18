@@ -1,0 +1,14 @@
+[
+ {
+  "source": "maduro (Claude, approved)",
+  "events": "[Dec 26 06:32] CHAIN: Wallet Burdensome-Mix is created\n[Dec 26 17:59] CHAIN: Wallet 0x5fe10daa is created\n[Dec 26 21:13] CHAIN: Burdensome-Mix receives $96",
+  "title": "Two new wallets appear",
+  "text": "Burdensome-Mix was created at 06:32 on Dec 26. Wallet 0x5fe10daa followed at 17:59. Burdensome-Mix received $96 that evening at 21:13. Neither had bought anything yet."
+ },
+ {
+  "source": "maduro (Claude, approved)",
+  "events": "[Jan 01 23:54] CHAIN: Burdensome-Mix receives $31,600\n[Jan 01 23:57] MONEY: Burdensome-Mix buys Yes for $5,000 at 6.8¢\n[Jan 02 (date only)] NEWS: Venezuela bombing: Were U.S. fighter jet forays a rehearsal for a strike inside the country? (WLRN)\n[Jan 02 (date only)] NEWS: Clip: Will Trump go to war with Venezuela in 2026? (PBS)\n[Jan 02 16:49] MONEY: Burdensome-Mix buys Yes for $6,000 at 6.6¢",
+  "title": "A large deposit and steady buying",
+  "text": "At 23:54 on Jan 1 Burdensome-Mix received $31,600. Three minutes later it bought $5,000 of Yes at 6.8¢. On Jan 2 at 16:49 it bought $6,000 at 6.6¢. The headlines that day asked whether a war was coming, but reported no capture. The price stayed near 6.5¢."
+ }
+]

@@ -251,7 +251,11 @@ def slim(story):
                        "timeline": [{k: e[k] for k in keep if k in e} for e in story["events"]]}, ensure_ascii=False)
 
 
-def write(story):
+def write(story, writer=None):
+    writer = writer or os.environ.get("STORY_WRITER") or ("api" if os.environ.get("ANTHROPIC_API_KEY") else "claude")
+    if writer == "local":
+        import local_writer
+        return local_writer.write(story)
     payload = PROMPT + "\n\nTIMELINE:\n" + slim(story)
     key = os.environ.get("ANTHROPIC_API_KEY")
     if key:                                    # server: Anthropic API
@@ -320,6 +324,9 @@ def page(story, rep, embed=False):
         + (f'<a href="{html.escape(e["url"])}" target="_blank" rel="noopener">{html.escape(e["text"])}</a>' if e.get("url") else html.escape(e["text"]))
         + "</td></tr>" for e in story["events"])
     v = rep.get("verdict", {})
+    wr = rep.get("writer")
+    writer_note = (f"Written by a local model ({html.escape(wr['model'])}) from this timeline only, in {wr['seconds'] // 60} min; "
+                   f"{wr['checked']} of {wr['checked'] + wr['fallback']} chapters passed the number check. ") if wr else         "The story was written by Claude from this timeline only. "
     head = f"""<title>{html.escape(rep['title'].split('?')[-1].strip(' .') or 'Story report')}</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400&display=swap">
@@ -362,7 +369,7 @@ details{{margin-top:36px;font:14px var(--sans)}}summary{{cursor:pointer;font-wei
 {f'<section class="ch"><h2>Open questions</h2><ul>{oq}</ul></section>' if oq else ''}
 <details><summary>Full timeline ({len(story['events'])} events)</summary><div class="tbl"><table>{full}</table></div></details>
 <p class="foot">Built from public data: Polymarket prices and trades, Polygon deposits, Google News and GDELT headlines.
-Headlines marked by day only have no exact hour. The story was written by Claude from this timeline only. Observation, not proof.</p>
+Headlines marked by day only have no exact hour. {writer_note}Observation, not proof.</p>
 </main>"""
     if embed:
         return head + "\n" + body
@@ -395,7 +402,8 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     name = sys.argv[1]
+    writer = sys.argv[sys.argv.index("--writer") + 1] if "--writer" in sys.argv else None
     st = from_case(name)
     print(f"  {len(st['events'])} events; writing the story...", flush=True)
-    rep = write(st)
-    print("saved", save(name, st, rep))
+    rep = write(st, writer)
+    print("saved", save(name + ("-" + writer if writer else ""), st, rep))
