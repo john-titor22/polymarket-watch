@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import alerts
+import storylines
 import live
 from scan import D, get
 
@@ -50,6 +51,10 @@ def refresher():
                 alerts.process(data)
             except Exception as e:
                 print("alerts failed:", e, flush=True)
+            try:
+                storylines.tick_async(data, alerts._load(alerts.PAPER_F, []))
+            except Exception as e:
+                print("storylines failed:", e, flush=True)
             with LOCK:
                 STATE["live"] = data
             STATE["status"] = "ok"
@@ -158,6 +163,8 @@ class H(SimpleHTTPRequestHandler):
         if u.path == "/api/brief":
             with LOCK:
                 return self._json(alerts.brief(STATE["live"] or {"markets": []}))
+        if u.path == "/api/storylines":
+            return self._json(storylines.public())
         if u.path == "/api/paper":
             p = alerts._load(alerts.PAPER_F, [])
             return self._json({"stats": alerts.paper_stats(p), "log": p[-200:]})
