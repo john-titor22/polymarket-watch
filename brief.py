@@ -1,0 +1,276 @@
+"""Brief: the story of a market in 5-8 key moments, one sentence each, plus a headline, 2 sentences and a verdict.
+
+Code does the thinking: picks the moments (background news, wallet creations, runs of flagged buys with their
+deposits, the big price move, the key event with the rush that followed, the reaction), writes a correct draft
+line for each, and computes the verdict. The writer only turns drafts into readable sentences in ONE call:
+  - local: Ollama on the server (free)       - claude: Claude Code CLI on the PC
+Every number in the writer's text must exist in that moment's data; otherwise the code's draft is kept.
+Rules for the writer live in writer_rules.md (Claude Code edits it after reviewing briefs).
+"""
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.request
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).parent
+OLLAMA = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+MODEL = os.environ.get("STORY_LOCAL_MODEL", "qwen2.5:7b-instruct")
+MAX_BEATS = 8
+
+
+def utc(ts):
+    return datetime.fromtimestamp(ts, timezone.utc)
+
+
+def _who(story, w):
+    for x in story["wallets"]:
+        if x["wallet"] == w:
+            return x.get("name") or x.get("pseudonym") or w[:10]
+    return w[:10]
+
+
+def _cents(p):
+    return f"{p * 100:.1f}¢"
+
+
+def _price_at(story, ts):
+    p = None
+    for t, v in story["price"]:
+        if t > ts:
+            break
+        p = v
+    return p
+
+
+# ---------------------------------------------------------------- picking the moments
+def beats(story):
+    ev = story["events"]
+    out = []
+    anchors = [e for e in ev if e["kind"] == "anchor"]
+    t_key = anchors[0]["ts"] if anchors else None
+    money = [e for e in ev if e["kind"] == "money"]
+
+    # runs of flagged buys (gaps under 18h), with deposits that came just before or during
+    runs, cur = [], []
+    for e in money:
+        if cur and e["ts"] - cur[-1]["ts"] > 18 * 3600:
+            runs.append(cur)
+            cur = []
+        cur.append(e)
+    if cur:
+        runs.append(cur)
+    for r in runs:
+        a, b = r[0]["ts"], r[-1]["ts"]
+        deps = [e for e in ev if e["kind"] == "chain" and "receives" in e["text"] and a - 6 * 3600 <= e["ts"] <= b
+                and float(re.sub(r"[^\d.]", "", e["text"].split("$")[-1]) or 0) >= 1000]
+        by = defaultdict(float)
+        for e in r:
+            by[e["wallet"]] += e["usd"]
+        who = " and ".join(_who(story, w) for w in by)
+        lo, hi = min(e["price"] for e in r), max(e["price"] for e in r)
+        px = _cents(lo) if abs(hi - lo) < 0.002 else f"{_cents(lo)}-{_cents(hi)}"
+        draft = f"{who} buy{'s' if len(by) == 1 else ''} ${sum(by.values()):,.0f} of {story['outcome']} at {px} in {len(r)} buys"
+        if deps:
+            draft = f"{deps[0]['text']}. " + draft
+        if t_key and b < t_key:
+            h = (t_key - b) / 3600
+            lead = f"{h:.0f} hours" if h < 48 else f"{h / 24:.1f} days"
+            draft += (f", the last one {lead} before the first report" if len(r) > 1 else f", {lead} before the first report")
+        out.append({"ts": a, "kind": "money", "draft": draft + ".", "events": [e["id"] for e in deps + r], "prio": 1})
+
+    # wallet creations close together = one moment
+    made = [e for e in ev if e["kind"] == "chain" and e["text"].endswith("is created")]
+    if made:
+        names = [e["text"][len("Wallet "):-len(" is created")] for e in made]
+        span = (made[-1]["ts"] - made[0]["ts"]) / 3600
+        draft = (f"New wallet {names[0]} is created" if len(made) == 1 else
+                 f"{len(made)} new wallets are created {span:.0f} hours apart: {', '.join(names)}")
+        out.append({"ts": made[0]["ts"], "kind": "chain", "draft": draft + ".", "events": [e["id"] for e in made], "prio": 2})
+
+    # key moments, with the rush of money and the price right after
+    for an in anchors:
+        crowd = [e for e in ev if e["kind"] == "crowd" and an["ts"] <= e["ts"] <= an["ts"] + 6 * 3600]
+        draft = an["text"]
+        ids = [an["id"]]
+        if crowd:
+            peak = max(crowd, key=lambda e: e["usd"])
+            p = _price_at(story, an["ts"] + 6 * 3600)
+            draft += f". Within hours, up to ${peak['usd']:,} an hour pours into {story['outcome']}"
+            if p is not None:
+                draft += f" and the price reaches {_cents(p)}"
+            ids += [e["id"] for e in crowd]
+        out.append({"ts": an["ts"], "kind": "anchor", "draft": draft + ".", "events": ids, "prio": 0})
+
+    # news: the busiest day before the first flagged buy (background), the last news day before the key moment,
+    # and the reaction after it
+    news = [e for e in ev if e["kind"] == "news"]
+    by_day = defaultdict(list)
+    for e in news:
+        by_day[utc(e["ts"]).date()].append(e)
+    first_money = money[0]["ts"] if money else t_key
+    picks = []
+    if first_money:
+        before = [d for d in by_day if utc(by_day[d][0]["ts"]) < utc(first_money)]
+        if before:
+            picks.append((max(before, key=lambda d: len(by_day[d])), "background"))
+    if t_key:
+        late = [d for d in by_day if utc(t_key).date() > d and (not picks or d != picks[0][0])
+                and (not money or utc(by_day[d][0]["ts"]) > utc(money[0]["ts"]))]
+        if late:
+            picks.append((max(late), "just before"))
+        after = [d for d in by_day if d > utc(t_key).date()]
+        if after:
+            picks.append((max(after, key=lambda d: len(by_day[d])), "reaction"))
+    for d, why in picks:
+        items = by_day[d]
+        top = items[0]
+        more = f" ({len(items) - 1} more headline{'s' if len(items) > 2 else ''} that day)" if len(items) > 1 else ""
+        draft = f"Headline: \"{top['text']}\" ({top.get('source') or 'news'}){more}"
+        out.append({"ts": items[0]["ts"], "kind": "news", "draft": draft + ".", "events": [e["id"] for e in items[:6]],
+                    "prio": 3 if why != "reaction" else 4, "news_role": why})
+
+    # the biggest price move before the key moment that isn't explained by it
+    jumps = [e for e in ev if e["kind"] == "price" and (not t_key or e["ts"] < t_key - 3600)]
+    if jumps:
+        j = max(jumps, key=lambda e: abs(e["to"] - e["from"]))
+        out.append({"ts": j["ts"], "kind": "price", "draft": f"{story['outcome']} moves from {_cents(j['from'])} to "
+                    f"{_cents(j['to'])}.", "events": [j["id"]], "prio": 5})
+
+    out.sort(key=lambda b: b["prio"])
+    out = out[:MAX_BEATS]
+    out.sort(key=lambda b: b["ts"])
+    for b in out:
+        day_only = b["kind"] == "news"
+        b["when"] = utc(b["ts"]).strftime("%b %d" if day_only else "%b %d %H:%M")
+    return out
+
+
+def verdict(story):
+    ev = story["events"]
+    anchors = [e for e in ev if e["kind"] == "anchor"]
+    money = [e for e in ev if e["kind"] == "money"]
+    if not money:
+        return {"label": "unclear", "why": "No flagged wallet bought in this window."}
+    if not anchors:
+        return {"label": "unclear", "why": "No key moment is fixed yet, so the money can't be placed before or after the news."}
+    t = anchors[0]["ts"]
+    before = [e for e in money if e["ts"] < t]
+    usd_b, usd = sum(e["usd"] for e in before), sum(e["usd"] for e in money)
+    if usd_b / usd >= 0.8:
+        first = (t - min(e["ts"] for e in before)) / 86400
+        last = (t - max(e["ts"] for e in before)) / 3600
+        return {"label": "money ahead of news",
+                "why": f"${usd_b:,.0f} of flagged buys came before the first report: the first {first:.1f} days ahead, "
+                       f"the last {last:.1f} hours ahead."}
+    if usd_b / usd <= 0.2:
+        return {"label": "money followed news", "why": "Most flagged buys came after the first report."}
+    return {"label": "mixed", "why": f"${usd_b:,.0f} of ${usd:,.0f} in flagged buys came before the first report."}
+
+
+# ---------------------------------------------------------------- fact check
+NUM = re.compile(r"\$\s?[\d,]+(?:\.\d+)?k?|\d+(?:\.\d+)?\s?¢|\b\d{1,2}:\d{2}\b")
+
+
+def _norm(tok):
+    t = tok.replace(" ", "").replace(",", "")
+    if t.startswith("$"):
+        v = t[1:]
+        try:
+            return ("$", round(float(v.rstrip("k")) * (1000 if v.endswith("k") else 1)))
+        except ValueError:
+            return ("$", v)
+    if t.endswith("¢"):
+        return ("¢", round(float(t[:-1]), 1))
+    return ("t", t.zfill(5))
+
+
+def _ok_set(text):
+    return {_norm(m) for m in NUM.findall(text)}
+
+
+def bad_numbers(text, ok):
+    bad = []
+    for m in NUM.findall(text):
+        n = _norm(m)
+        if n in ok or (n[0] == "$" and isinstance(n[1], int) and any(
+                k[0] == "$" and isinstance(k[1], int) and k[1] and abs(k[1] - n[1]) / k[1] < 0.02 for k in ok)):
+            continue
+        bad.append(m)
+    return bad
+
+
+# ---------------------------------------------------------------- writers
+def _rules():
+    try:
+        return (ROOT / "writer_rules.md").read_text(encoding="utf-8")
+    except Exception:
+        return ""
+
+
+def prompt(story, bs, v):
+    ev = {e["id"]: e for e in story["events"]}
+    lines = []
+    for i, b in enumerate(bs, 1):
+        src = "; ".join(ev[x]["text"] for x in b["events"][:5])
+        lines.append(f"{i}. [{b['when']}] DRAFT: {b['draft']}\n   DATA: {src}")
+    return (f"{_rules()}\n\nMARKET: {story['question']}\nVERDICT: {v['label']}: {v['why']}\n\nKEY MOMENTS:\n"
+            + "\n".join(lines) + "\n\n"
+            "Rewrite each draft as ONE clear sentence (max 25 words) a reader understands without the data. Keep every "
+            "number exactly as in the draft. Then write a headline (max 10 words) and a 2-sentence summary.\n"
+            'Answer JSON only: {"title": "...", "summary": "...", "moments": ["sentence 1", "sentence 2", ...]}')
+
+
+def run_local(p):
+    body = json.dumps({"model": MODEL, "stream": False, "format": "json",
+                       "messages": [{"role": "system", "content": "You are a careful news editor. You only use the "
+                                     "facts given. You answer in JSON."}, {"role": "user", "content": p}],
+                       "options": {"temperature": 0.2, "num_ctx": 4096, "num_thread": 3}}).encode()
+    r = json.load(urllib.request.urlopen(urllib.request.Request(OLLAMA + "/api/chat", data=body,
+                                         headers={"Content-Type": "application/json"}), timeout=1800))
+    return r["message"]["content"]
+
+
+def run_claude(p):
+    return subprocess.run(["claude", "-p", "--model", "sonnet", "--output-format", "text"], input=p,
+                          capture_output=True, text=True, encoding="utf-8", timeout=600).stdout
+
+
+def write(story, writer="local", log=print):
+    t0 = time.time()
+    v = verdict(story)
+    bs = beats(story)
+    log(f"  brief: {len(bs)} key moments, verdict: {v['label']}; writer: {writer}")
+    raw = (run_local if writer == "local" else run_claude)(prompt(story, bs, v))
+    try:
+        out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+    except Exception:
+        out = {}
+    sentences = out.get("moments") or []
+    ev = {e["id"]: e for e in story["events"]}
+    kept = 0
+    for i, b in enumerate(bs):
+        ok = _ok_set(b["draft"] + " " + " ".join(ev[x]["text"] for x in b["events"]))
+        s = sentences[i].strip() if i < len(sentences) and isinstance(sentences[i], str) else ""
+        bad = bad_numbers(s, ok) if s else ["(missing)"]
+        if s and not bad:
+            b["text"], b["check"] = s, "ok"
+            kept += 1
+        else:
+            b["text"], b["check"] = b["draft"], f"draft kept ({', '.join(bad)})"
+    every = _ok_set(" ".join(b["draft"] for b in bs) + " " + v["why"])
+    summary = out.get("summary") or ""
+    if not summary or bad_numbers(summary, every):
+        summary = f"{v['why']}"
+    title = (out.get("title") or story["question"]).strip()
+    if bad_numbers(title, every):
+        title = story["question"]
+    secs = round(time.time() - t0)
+    log(f"  done in {secs}s: {kept}/{len(bs)} sentences passed the number check")
+    return {"title": title, "summary": summary, "verdict": v, "moments": bs,
+            "writer": {"model": MODEL if writer == "local" else "claude (sonnet)", "seconds": secs,
+                       "checked": kept, "fallback": len(bs) - kept}}

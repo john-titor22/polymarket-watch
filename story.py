@@ -252,10 +252,10 @@ def slim(story):
 
 
 def write(story, writer=None):
-    writer = writer or os.environ.get("STORY_WRITER") or ("api" if os.environ.get("ANTHROPIC_API_KEY") else "claude")
-    if writer == "local":
-        import local_writer
-        return local_writer.write(story)
+    writer = writer or os.environ.get("STORY_WRITER") or ("local" if os.environ.get("OLLAMA_URL") else "claude")
+    if writer in ("local", "claude"):               # brief: 5-8 key moments (default)
+        import brief
+        return brief.write(story, writer)
     payload = PROMPT + "\n\nTIMELINE:\n" + slim(story)
     key = os.environ.get("ANTHROPIC_API_KEY")
     if key:                                    # server: Anthropic API
@@ -305,7 +305,22 @@ def page(story, rep, embed=False):
     ev = {e["id"]: e for e in story["events"]}
     used = set()
     chs = []
-    for c in rep["chapters"]:
+    if rep.get("moments"):
+        rows = []
+        for n, m in enumerate(rep["moments"], 1):
+            ids = [i for i in m["events"] if i in ev]
+            src = "".join(
+                f'<li><time>{ev[i]["when"]}</time>'
+                + (f'<a href="{html.escape(ev[i]["url"])}" target="_blank" rel="noopener">{html.escape(ev[i]["text"])}</a>'
+                   if ev[i].get("url") else html.escape(ev[i]["text"]))
+                + (f' <em>{html.escape(ev[i]["source"])}</em>' if ev[i].get("source") else "") + "</li>" for i in ids)
+            c = KIND[m["kind"]][1]
+            rows.append(f'<li class="mo"><span class="num" style="border-color:{c};color:{c}">{n}</span><div class="mb">'
+                        f'<div class="mh"><time>{m["when"]}</time><span class="k">{KIND[m["kind"]][0]}</span></div>'
+                        f'<p>{html.escape(m["text"])}</p><details class="src"><summary>Sources ({len(ids)})</summary>'
+                        f'<ul class="ev">{src}</ul></details></div></li>')
+        chs.append(f'<ol class="moments">{"".join(rows)}</ol>')
+    for c in rep.get("chapters", []):
         ids = [i for i in c.get("events", []) if i in ev]
         used.update(ids)
         items = "".join(
@@ -325,8 +340,9 @@ def page(story, rep, embed=False):
         + "</td></tr>" for e in story["events"])
     v = rep.get("verdict", {})
     wr = rep.get("writer")
-    writer_note = (f"Written by a local model ({html.escape(wr['model'])}) from this timeline only, in {wr['seconds'] // 60} min; "
-                   f"{wr['checked']} of {wr['checked'] + wr['fallback']} chapters passed the number check. ") if wr else         "The story was written by Claude from this timeline only. "
+    writer_note = (f"Sentences written by {html.escape(wr['model'])} from this timeline only, in {wr['seconds']} s; "
+                   f"{wr['checked']} of {wr['checked'] + wr['fallback']} passed the number check (the others show the "
+                   "code's own line). ") if wr else         "The story was written by Claude from this timeline only. "
     head = f"""<title>{html.escape(rep['title'].split('?')[-1].strip(' .') or 'Story report')}</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400&display=swap">
@@ -355,6 +371,12 @@ a{{color:inherit;text-decoration-color:var(--accent);text-underline-offset:2px}}
 details{{margin-top:36px;font:14px var(--sans)}}summary{{cursor:pointer;font-weight:600}}
 .tbl{{overflow-x:auto}}table{{width:100%;border-collapse:collapse;margin-top:10px}}td{{border-bottom:1px solid var(--line);padding:5px 6px;vertical-align:top}}td:first-child{{white-space:nowrap;color:var(--mut);font:12px var(--mono)}}
 .sq{{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}}
+ol.moments{{list-style:none;padding:0;margin:28px 0 0;position:relative}}
+ol.moments:before{{content:"";position:absolute;left:15px;top:8px;bottom:8px;width:2px;background:var(--line)}}
+.mo{{display:flex;gap:14px;padding:0 0 22px;position:relative}}.mb{{min-width:0;flex:1}}
+.num{{flex:none;width:32px;height:32px;border-radius:50%;border:2px solid;background:var(--bg);display:grid;place-items:center;font:600 14px var(--sans);z-index:1}}
+.mh{{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}}.mo p{{margin:.2em 0 .3em;font-size:18px}}
+details.src{{margin:0;font:13px var(--sans)}}details.src summary{{color:var(--mut);font-weight:400}}
 .foot{{margin-top:30px;font:13px var(--sans);color:var(--mut)}}
 </style>"""
     body = f"""<main>
