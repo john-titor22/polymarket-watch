@@ -285,6 +285,16 @@ def tick(data, paper=(), notify=True, force=False, log=print):
         st = load()
         t = now()
         today = local(t).strftime("%Y-%m-%d")
+        PLACES.update(m.get("place") for m in data.get("markets", []) if m.get("place"))
+        kept = []
+        for l in sorted(st["lines"].values(), key=lambda l: l["opened"]):   # re-clean terms, close duplicates
+            l["terms"] = clean_terms(l["terms"], PLACES | {l.get("place")})
+            if l["status"] == "open" and overlaps(l, kept):
+                l["status"] = "closed"
+                log(f"  closed duplicate: {l['name']}")
+            elif l["status"] == "open":
+                kept.append(l)
+        save(st)
         if notify and local(t).hour >= DIGEST_HOUR and st["digest_day"] != today and st["lines"]:
             msg = digest_msg(st, data)
             if msg and send(msg):
@@ -295,14 +305,6 @@ def tick(data, paper=(), notify=True, force=False, log=print):
         st["last_check"] = t
         # open / retire
         PLACES.update(m.get("place") for m in data.get("markets", []) if m.get("place"))
-        kept = []
-        for l in sorted(st["lines"].values(), key=lambda l: l["opened"]):   # re-clean terms, close duplicates
-            l["terms"] = clean_terms(l["terms"], PLACES | {l.get("place")})
-            if l["status"] == "open" and overlaps(l, kept):
-                l["status"] = "closed"
-                log(f"  closed duplicate: {l['name']}")
-            elif l["status"] == "open":
-                kept.append(l)
         hot = hot_events(data, list(paper))
         live_conds = {m["cond"] for m in data.get("markets", [])}
         for l in st["lines"].values():
