@@ -64,9 +64,11 @@ def norm(t):
 
 
 # ---------------------------------------------------------------- model
-def llm(prompt, props):
+def llm(prompt, props, model=None):
     schema = {"type": "object", "properties": props, "required": list(props)}
-    body = json.dumps({"model": MODEL, "stream": False, "format": schema,
+    model = model or MODEL
+    extra = {"think": False} if "qwen3" in model else {}        # Qwen3: answer directly, no hidden reasoning pass
+    body = json.dumps({"model": model, "stream": False, "format": schema, **extra,
                        "messages": [{"role": "system", "content": "You are a careful news analyst following one story. "
                                      "You answer in JSON."}, {"role": "user", "content": prompt}],
                        "options": {"temperature": 0.2, "num_ctx": 4096, "num_thread": 3}}).encode()

@@ -259,8 +259,10 @@ def schema(n=None):
             "required": ["title", "summary"]}
 
 
-def run_local(p, n):
-    body = json.dumps({"model": MODEL, "stream": False, "format": schema(n),
+def run_local(p, n, model=None):
+    model = model or MODEL
+    extra = {"think": False} if "qwen3" in model else {}
+    body = json.dumps({"model": model, "stream": False, "format": schema(n), **extra,
                        "messages": [{"role": "system", "content": "You are a careful news editor. You only use the "
                                      "facts given. You answer in JSON."}, {"role": "user", "content": p}],
                        "options": {"temperature": 0.2, "num_ctx": 4096, "num_thread": 3}}).encode()
