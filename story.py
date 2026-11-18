@@ -99,6 +99,7 @@ def gdelt(q, start, end):
         "query": f"{q} sourcelang:english", "mode": "artlist", "format": "json", "maxrecords": 150, "sort": "datedesc",
         "startdatetime": utc(start).strftime("%Y%m%d%H%M%S"), "enddatetime": utc(end).strftime("%Y%m%d%H%M%S")})
     try:
+        time.sleep(5)                            # GDELT allows about one request every 5 seconds
         arts = json.load(urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=30)).get("articles", [])
     except Exception as e:
         print("gdelt failed:", q, e, flush=True)
@@ -214,7 +215,7 @@ def build(cond, outcome, start, end, keywords, wallets, anchors=()):
     for i, e in enumerate(ev):
         e["id"] = i
         e["when"] = utc(e["ts"]).strftime("%b %d" if e.get("precision") == "day" else "%b %d %H:%M")
-    return {"question": m["question"], "cond": cond, "outcome": outcome, "slug": m.get("slug"),
+    return {"question": m["question"], "cond": cond, "outcome": outcome, "slug": m.get("slug"), "keywords": list(keywords),
             "event_slug": (m.get("events") or [{}])[0].get("slug"), "start": start, "end": end,
             "price": hist, "events": ev, "wallets": [{k: w.get(k) for k in ("wallet", "name", "pseudonym", "age_days",
             "spent", "avg_price", "fingerprint", "profit_if_held")} for w in wallets]}
@@ -253,7 +254,7 @@ def slim(story):
 
 def write(story, writer=None):
     writer = writer or os.environ.get("STORY_WRITER") or ("local" if os.environ.get("OLLAMA_URL") else "claude")
-    if writer in ("local", "claude"):               # brief: 5-8 key moments (default)
+    if writer in ("local", "claude", "none"):       # brief: 5-8 key moments (default)
         import brief
         return brief.write(story, writer)
     payload = PROMPT + "\n\nTIMELINE:\n" + slim(story)
@@ -340,9 +341,8 @@ def page(story, rep, embed=False):
         + "</td></tr>" for e in story["events"])
     v = rep.get("verdict", {})
     wr = rep.get("writer")
-    writer_note = (f"Sentences written by {html.escape(wr['model'])} from this timeline only, in {wr['seconds']} s; "
-                   f"{wr['checked']} of {wr['checked'] + wr['fallback']} passed the number check (the others show the "
-                   "code's own line). ") if wr else         "The story was written by Claude from this timeline only. "
+    writer_note = (f"Key moments written by code from public data; headline and summary by {html.escape(wr['model'])} "
+                   f"({html.escape(wr.get('check', ''))}). ") if wr else "The story was written by Claude from this timeline only. "
     head = f"""<title>{html.escape(rep['title'].split('?')[-1].strip(' .') or 'Story report')}</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400&display=swap">
@@ -410,6 +410,46 @@ def from_case(cid):
     anchors = [a for a in cfg["anchors"] if s <= int(datetime.fromisoformat(a[0].replace("Z", "+00:00")).timestamp()) <= e]
     return build(c["market"]["condition"], "Yes", s, e, cfg["keywords"], wallets, anchors)
 
+
+STOP = {"Will", "The", "By", "Before", "After", "In", "On", "Of", "And", "Or", "A", "An", "Who", "What", "When",
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+        "November", "December", "Yes", "No", "End", "Next"}
+STOPL = {"before", "after", "between", "during", "under", "above", "other", "their", "there", "which", "would",
+         "still", "least", "continues", "through", "happen", "announce", "announces"}
+
+
+def keywords(m):
+    """Search words for a live market, from its question and place: 'Iran invade U.S.'-style queries."""
+    q = m["question"]
+    caps = [w.strip(".'") for w in re.findall(r"[A-Z][\w.'-]+", q) if w.strip(".'") not in STOP]
+    verbs = [w for w in re.findall(r"\b[a-z]{5,}\b", q) if w not in STOPL][:2]
+    base = ([m["place"]] if m.get("place") else []) + caps[:2]
+    base = [w for i, w in enumerate(base) if not any(w.startswith(x) for x in base[:i])]   # 'Iran' covers 'Iranian'
+    out = [" ".join(dict.fromkeys(base)), " ".join(dict.fromkeys(caps[:2] + verbs))]
+    return [k for k in dict.fromkeys(out) if k.strip()]
+
+
+def from_live(m, flagged, outcome):
+    """Brief for an open market from the live scan: last ~10 days of news, prices and the flagged wallets' buys."""
+    from scan import trades
+    now = int(time.time())
+    start = now - 10 * 86400
+    ws = {w["wallet"]: w for w in flagged}
+    cache = {}
+    try:
+        cache = json.loads((RUNTIME / "wallet_cache.json").read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    by = {w: [] for w in ws}
+    for t in trades(m["cond"], start):
+        if t["proxy_wallet"] in by and t["side"] == "BUY" and t["outcome"] == outcome:
+            by[t["proxy_wallet"]].append({"ts": t["timestamp"], "usd": round(t["size"] * t["price"], 2),
+                                          "price": t["price"], "tx": t.get("transaction_hash")})
+    wallets = []
+    for w, info in ws.items():
+        wallets.append({**info, "join": (cache.get(w) or {}).get("join"), "trades": sorted(by[w], key=lambda x: x["ts"]),
+                        "profit_if_held": None})
+    return build(m["cond"], outcome, start, now, keywords(m), wallets)
 
 def save(name, story, rep):
     (RUNTIME / "stories").mkdir(parents=True, exist_ok=True)

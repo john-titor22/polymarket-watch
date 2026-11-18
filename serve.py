@@ -11,6 +11,7 @@ Local only (127.0.0.1), read-only, public data.
 """
 import json
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -141,6 +142,19 @@ class H(SimpleHTTPRequestHandler):
             since = int(parse_qs(u.query).get("since", ["0"])[0])
             with LOCK:
                 return self._json([p for p in STATE["pulses"] if p["ts"] > since])
+        if u.path.startswith("/stories/"):
+            name = u.path[len("/stories/"):]
+            f = RUNTIME / "stories" / name
+            if not re.fullmatch(r"[\w.-]+\.html", name) or ".embed." in name or not f.is_file():
+                self.send_error(404)
+                return
+            b = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
         if u.path == "/api/brief":
             with LOCK:
                 return self._json(alerts.brief(STATE["live"] or {"markets": []}))

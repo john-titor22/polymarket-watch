@@ -21,7 +21,9 @@ records the price at alert time and re-reads it at +1h, +6h, +24h, +72h and at r
 """
 import json
 import os
+import queue
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -38,6 +40,9 @@ SURGE_WALLETS, SURGE_USD, FRESH_DAYS = 3, 5000, 7
 CHECKS = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "72h": 3 * 86400}
 STATE_F, PAPER_F, FUND_F = RUNTIME / "alerts_state.json", RUNTIME / "paper.json", RUNTIME / "funder_cache.json"
 SITE = "https://polymarket.com/event/"
+STORY_BASE = os.environ.get("STORY_BASE", "https://homeserver.tail923c58.ts.net:8447")
+_jobs = queue.Queue()
+_worker = []
 
 
 def _env(name):
@@ -272,6 +277,48 @@ def surge_msg(s):
             f"from wallets under {FRESH_DAYS} days old, last 48h\n{names}\n{SITE}{m['event_slug']}")
 
 
+# ---------------------------------------------------------------- briefs after alerts
+def brief_msg(rep, url):
+    v = rep["verdict"]
+    lines = "".join(f"\n• <b>{_esc(b['when'])}</b> {_esc(b['text'][:220])}" for b in rep["moments"][-6:])
+    if rep["summary"].strip() == v["why"].strip():
+        rep = {**rep, "summary": ""}
+    return (f"📰 <b>{_esc(rep['title'])}</b>\n{_esc(rep['summary'])}\n\n<i>{_esc(v['label'])}</i>: {_esc(v['why'])}\n"
+            f"{lines}\n\n{url}")
+
+
+def make_brief(m, outcome, wallets, notify=True):
+    import brief
+    import story
+    st = story.from_live(m, wallets, outcome)
+    rep = brief.write(st, os.environ.get("STORY_WRITER", "local"))
+    name = f"{m['cond'][:12]}-{int(time.time())}"
+    story.save(name, st, rep)
+    url = f"{STORY_BASE}/stories/{name}.html"
+    sent = send(brief_msg(rep, url)) if notify else False
+    print(f"BRIEF {m['question'][:60]} -> {url} telegram={sent}", flush=True)
+    return url
+
+
+def _brief_worker():
+    while True:
+        m, outcome, wallets = _jobs.get()
+        try:
+            make_brief(m, outcome, wallets)
+        except Exception as e:
+            print("brief failed:", m.get("question", "")[:60], e, flush=True)
+        finally:
+            _jobs.task_done()
+
+
+def queue_brief(m, outcome, wallets):
+    """One at a time in the background: the scan loop never waits for a brief."""
+    if not _worker:
+        _worker.append(threading.Thread(target=_brief_worker, daemon=True, name="briefs"))
+        _worker[0].start()
+    _jobs.put((m, outcome, wallets))
+
+
 # ---------------------------------------------------------------- main hook
 def process(data, notify=True):
     now = int(time.time())
@@ -288,7 +335,7 @@ def process(data, notify=True):
             continue
         state["sent"][key] = {"ts": now, "spent": w["spent"]}
         new.append(("wallet", m, w["outcome"], wallet_msg(m, w),
-                    {"wallet": w["wallet"], "score": w["adj"], "spent": w["spent"]}))
+                    {"wallet": w["wallet"], "score": w["adj"], "spent": w["spent"], "_wallets": [w]}))
     for s in surges(data):
         m = s["m"]
         key = f"s:{m['cond']}:{s['outcome']}"
@@ -296,15 +343,24 @@ def process(data, notify=True):
         if prev and len(s["wallets"]) < prev["n"] + 2:
             continue
         state["sent"][key] = {"ts": now, "n": len(s["wallets"])}
-        new.append(("surge", m, s["outcome"], surge_msg(s), {"wallets": len(s["wallets"]), "usd": s["usd"]}))
+        new.append(("surge", m, s["outcome"], surge_msg(s), {"wallets": len(s["wallets"]), "usd": s["usd"],
+                                                              "_wallets": s["wallets"]}))
 
+    briefs = {}
     for kind, m, outcome, text, info in new:
+        ws = info.pop("_wallets")
+        b = briefs.setdefault((m["cond"], outcome), (m, outcome, {}))
+        for w in ws:
+            b[2][w["wallet"]] = w
         px = price_of(m, outcome)
         sent = send(text) if notify else False
         paper.append({"id": f"{kind}-{m['cond'][:10]}-{now}", "type": kind, "ts": now, "cond": m["cond"],
                       "question": m["question"], "event_slug": m["event_slug"], "place": m["place"], "outcome": outcome,
                       "price": px, "checks": {}, "telegram": sent, **info})
         print(f"ALERT {kind} {m['question'][:60]} {outcome} @ {px} telegram={sent}", flush=True)
+    if notify and os.environ.get("STORY_WRITER", "local") != "off":
+        for m, outcome, ws in briefs.values():
+            queue_brief(m, outcome, list(ws.values()))
     paper = update_paper(paper, data, now)
     # forget dedupe keys after 14 days
     state["sent"] = {k: v for k, v in state["sent"].items() if now - v["ts"] < 14 * 86400}
@@ -367,6 +423,12 @@ if __name__ == "__main__":
             sys.exit("TELEGRAM_BOT_TOKEN missing or invalid")
         chats = {(u.get("message") or u.get("my_chat_member") or {}).get("chat", {}).get("id"): (u.get("message") or {}).get("chat", {}).get("first_name") for u in r.get("result", [])}
         print(chats or "no messages yet: send /start to your bot, then run this again")
+    elif "--brief" in sys.argv and len(sys.argv) > 2 and sys.argv[2].startswith("0x"):
+        # python alerts.py --brief <condition>  -> brief of a live market's top wallets, sent to Telegram
+        d = _load(RUNTIME / "live.json", {"markets": []})
+        m = next(x for x in d["markets"] if x["cond"].startswith(sys.argv[2]))
+        ws = m["wallets"][:3]
+        print(make_brief(m, ws[0]["outcome"] if ws else m["outcomes"][0], ws, notify="--no-send" not in sys.argv))
     elif "--test" in sys.argv:
         print("sent" if send("✅ Polymarket Watch is connected. Alerts (score ≥ 70, fresh-money surges) will land here.") else "not sent (check TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)")
     else:
