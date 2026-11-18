@@ -34,6 +34,8 @@ DIGEST_HOUR = int(os.environ.get("DIGEST_HOUR", 8))
 UTC_OFFSET = float(os.environ.get("LOCAL_UTC_OFFSET", 1))        # Morocco
 QUIET_DAYS, MOVE = 7, 0.03
 _busy = threading.Lock()
+PLACES = {"Iran", "Israel", "United States", "US", "U.S", "France", "Spain", "Russia", "Ukraine", "China", "Venezuela",
+          "Iranian", "Israeli", "French", "Spanish", "American"}
 
 
 def now():
@@ -88,6 +90,34 @@ def hot_events(data, paper):
     return sorted(ev.values(), key=lambda e: -e["rank"])
 
 
+JUNK = re.compile(r"prediction|market|betting|odds|polymarket|deadline|politics|election\s*\d|\b(19|20)\d\d\b|"
+                  r"january|february|march|april|may|june|july|august|september|october|november|december", re.I)
+GENERIC = {"island", "party", "election", "elections", "general", "politics", "government", "president", "prime",
+           "minister", "regime", "leader", "control", "war", "peace", "talks", "news"}
+
+
+def clean_terms(terms, places):
+    """Keep specific names: no dates, no market jargon, no countries, no lone first names or generic words."""
+    places = {p.lower() for p in places if p}
+    out = [t for t in terms if not JUNK.search(t) and t.lower() not in places and t.lower() not in GENERIC
+           and not any(t.lower().startswith(p) for p in places if len(t) <= len(p) + 3)]
+    multi = [t for t in out if " " in t or "-" in t]
+    keep = []
+    for t in out:
+        tn = t.lower().replace("-", " ")
+        part_of = [m.lower().replace("-", " ") for m in multi if m != t and tn in m.lower().replace("-", " ")]
+        if part_of and not any(m.endswith(tn) for m in part_of):
+            continue                                       # 'Jean-Luc' / 'Pedro' alone: drop; 'Mélenchon': keep
+        keep.append(t)
+    return list(dict.fromkeys(keep))
+
+
+def overlaps(line, others):
+    words = lambda l: {w.lower() for t in l["terms"] for w in re.split(r"[\s-]+", t) if len(w) >= 4}
+    mine = words(line)
+    return any(len(mine & words(o)) >= 1 and o.get("place") == line.get("place") for o in others)
+
+
 def open_line(e):
     import story
     top = max(e["markets"], key=lambda m: m["heat"])
@@ -105,7 +135,7 @@ def open_line(e):
         print("storyline naming failed:", ex, flush=True)
     caps = [w for k in kw for w in k.split() if w[:1].isupper()]
     place = e.get("place")
-    specific = [t for t in dict.fromkeys(terms + caps) if not place or t.lower() != place.lower()]
+    specific = clean_terms(list(dict.fromkeys(terms + caps)), PLACES | {place})
     return {"id": e["slug"], "name": name, "event": e["title"], "place": place,
             "markets": [{"cond": m["cond"], "question": m["question"], "outcomes": m["outcomes"]} for m in
                         sorted(e["markets"], key=lambda m: -m["heat"])[:3]],
@@ -116,8 +146,16 @@ def open_line(e):
 
 # ---------------------------------------------------------------- one storyline check
 def fit(title, line):
+    """How many storyline terms the headline names. A headline matching only plain words ('ceasefire') must also
+    name one of the event's countries, so a Gaza or Ukraine ceasefire doesn't join an Israel-Iran storyline."""
     t = title.lower()
-    return sum(1 for w in line["terms"] if w.lower() in t)
+    hits = [w for w in line["terms"] if w.lower() in t]
+    strong = [w for w in hits if w[:1].isupper() or " " in w]
+    if hits and not strong:
+        sides = [p for p in PLACES if p.lower() in (line.get("event", "") + " " + (line.get("place") or "")).lower()]
+        if not any(p.lower() in t for p in sides):
+            return 0
+    return len(hits)
 
 
 def prices_now(line, data):
@@ -256,6 +294,15 @@ def tick(data, paper=(), notify=True, force=False, log=print):
             return
         st["last_check"] = t
         # open / retire
+        PLACES.update(m.get("place") for m in data.get("markets", []) if m.get("place"))
+        kept = []
+        for l in sorted(st["lines"].values(), key=lambda l: l["opened"]):   # re-clean terms, close duplicates
+            l["terms"] = clean_terms(l["terms"], PLACES | {l.get("place")})
+            if l["status"] == "open" and overlaps(l, kept):
+                l["status"] = "closed"
+                log(f"  closed duplicate: {l['name']}")
+            elif l["status"] == "open":
+                kept.append(l)
         hot = hot_events(data, list(paper))
         live_conds = {m["cond"] for m in data.get("markets", [])}
         for l in st["lines"].values():
@@ -275,7 +322,11 @@ def tick(data, paper=(), notify=True, force=False, log=print):
             if e["slug"] in st["lines"] or (e.get("place") and per_place.get(e["place"], 0) >= 3):
                 continue                                      # max 3 storylines per country: keep variety
             per_place[e.get("place")] = per_place.get(e.get("place"), 0) + 1
-            st["lines"][e["slug"]] = open_line(e)
+            cand = open_line(e)
+            if overlaps(cand, [st["lines"][k] for k in open_ids]) or not cand["terms"]:
+                log(f"  skipped: {cand['name']} (same story as an open one, or no specific terms)")
+                continue
+            st["lines"][e["slug"]] = cand
             open_ids.append(e["slug"])
             log(f"  opened: {st['lines'][e['slug']]['name']} terms={st['lines'][e['slug']]['terms']}")
         save(st)

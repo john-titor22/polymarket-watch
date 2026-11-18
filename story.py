@@ -91,17 +91,26 @@ def google_news(q, start, end):
     return out
 
 
+_gdelt = {"last": 0.0, "blocked_until": 0.0}
+
+
 def gdelt(q, start, end):
-    """GDELT DOC 2.0 (rolling ~3 months): 15-minute precision. Empty for older windows."""
-    if end < time.time() - 88 * 86400:
+    """GDELT DOC 2.0 (rolling ~3 months): 15-minute precision. Empty for older windows.
+    Paced 10 s apart; after a 429 it is skipped for 15 minutes (Google News still answers)."""
+    if end < time.time() - 88 * 86400 or time.time() < _gdelt["blocked_until"]:
         return []
     u = "https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode({
         "query": f"{q} sourcelang:english", "mode": "artlist", "format": "json", "maxrecords": 150, "sort": "datedesc",
         "startdatetime": utc(start).strftime("%Y%m%d%H%M%S"), "enddatetime": utc(end).strftime("%Y%m%d%H%M%S")})
     try:
-        time.sleep(5)                            # GDELT allows about one request every 5 seconds
+        wait = 10 - (time.time() - _gdelt["last"])
+        if wait > 0:
+            time.sleep(wait)
+        _gdelt["last"] = time.time()
         arts = json.load(urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=30)).get("articles", [])
     except Exception as e:
+        if "429" in str(e):
+            _gdelt["blocked_until"] = time.time() + 900
         print("gdelt failed:", q, e, flush=True)
         return []
     out = []
