@@ -204,6 +204,15 @@ def bad_numbers(text, ok):
     return bad
 
 
+COMMON = {"Headline", "Yes", "No", "First", "Within", "New", "The", "This", "That", "After", "Before", "Will", "Were"}
+
+
+def subject_words(draft):
+    """Names the sentence must keep (wallets, places, outlets): capitalised words of 4+ letters, minus common ones."""
+    words = re.findall(r"\b[A-Z][\w.-]{3,}|\b0x[0-9a-f]{6,}", draft)
+    return [w.strip(".") for w in words if w.strip(".") not in COMMON]
+
+
 # ---------------------------------------------------------------- writers
 def _rules():
     try:
@@ -222,11 +231,18 @@ def prompt(story, bs, v):
             + "\n".join(lines) + "\n\n"
             "Rewrite each draft as ONE clear sentence (max 25 words) a reader understands without the data. Keep every "
             "number exactly as in the draft. Then write a headline (max 10 words) and a 2-sentence summary.\n"
-            'Answer JSON only: {"title": "...", "summary": "...", "moments": ["sentence 1", "sentence 2", ...]}')
+            "Answer JSON only, one key per moment: "
+            + json.dumps({"title": "...", "summary": "...", **{f"m{i}": f"sentence for moment {i}" for i in range(1, len(bs) + 1)}}))
 
 
-def run_local(p):
-    body = json.dumps({"model": MODEL, "stream": False, "format": "json",
+def schema(n):
+    """Ollama structured output: every moment gets its own required slot, so none is skipped or shifted."""
+    keys = ["title", "summary"] + [f"m{i}" for i in range(1, n + 1)]
+    return {"type": "object", "properties": {k: {"type": "string"} for k in keys}, "required": keys}
+
+
+def run_local(p, n):
+    body = json.dumps({"model": MODEL, "stream": False, "format": schema(n),
                        "messages": [{"role": "system", "content": "You are a careful news editor. You only use the "
                                      "facts given. You answer in JSON."}, {"role": "user", "content": p}],
                        "options": {"temperature": 0.2, "num_ctx": 4096, "num_thread": 3}}).encode()
@@ -235,7 +251,7 @@ def run_local(p):
     return r["message"]["content"]
 
 
-def run_claude(p):
+def run_claude(p, n=None):
     return subprocess.run(["claude", "-p", "--model", "sonnet", "--output-format", "text"], input=p,
                           capture_output=True, text=True, encoding="utf-8", timeout=600).stdout
 
@@ -245,18 +261,24 @@ def write(story, writer="local", log=print):
     v = verdict(story)
     bs = beats(story)
     log(f"  brief: {len(bs)} key moments, verdict: {v['label']}; writer: {writer}")
-    raw = (run_local if writer == "local" else run_claude)(prompt(story, bs, v))
+    raw = (run_local if writer == "local" else run_claude)(prompt(story, bs, v), len(bs))
     try:
         out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
     except Exception:
         out = {}
-    sentences = out.get("moments") or []
+    sentences = [out.get(f"m{i}") for i in range(1, len(bs) + 1)]
     ev = {e["id"]: e for e in story["events"]}
     kept = 0
     for i, b in enumerate(bs):
         ok = _ok_set(b["draft"] + " " + " ".join(ev[x]["text"] for x in b["events"]))
-        s = sentences[i].strip() if i < len(sentences) and isinstance(sentences[i], str) else ""
+        s = sentences[i].strip() if isinstance(sentences[i], str) else ""
         bad = bad_numbers(s, ok) if s else ["(missing)"]
+        if s and not bad:
+            bad = [f"dropped {m}" for m in NUM.findall(b["draft"]) if _norm(m) not in _ok_set(s)]
+        if s and not bad:
+            names = subject_words(b["draft"])
+            if names and not any(w.lower() in s.lower() for w in names):
+                bad = [f"subject missing: {names[0]}"]
         if s and not bad:
             b["text"], b["check"] = s, "ok"
             kept += 1
