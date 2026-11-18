@@ -139,8 +139,11 @@ def beats(story):
     for d, why in picks:
         items = by_day[d]
         terms = {w.lower() for k in story.get("keywords", []) for w in k.split() if len(w) >= 4 and w[0].isupper()}
-        on_topic = [e for e in items if any(t in e["text"].lower() for t in terms)]
-        items = on_topic + [e for e in items if e not in on_topic]
+        place = {w.lower() for w in (story.get("keywords") or [""])[0].split()[:1]}     # the country: weakest match
+        def fit(e):
+            t = e["text"].lower()
+            return sum(1 if w in place else 3 for w in terms if w in t)
+        items = sorted(items, key=lambda e: -fit(e))
         top = items[0]
         more = f" (+{len(items) - 1} more that day)" if len(items) > 1 else ""
         draft = f"{top.get('source') or 'News'}: \"{top['text']}\"{more}"
