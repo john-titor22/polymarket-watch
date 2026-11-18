@@ -113,9 +113,13 @@ def clean_terms(terms, places):
 
 
 def overlaps(line, others):
-    words = lambda l: {w.lower() for t in l["terms"] for w in re.split(r"[\s-]+", t) if len(w) >= 4}
+    """Same story = same country and a shared distinctive word (country words and generic words don't count)."""
+    skip = {p.lower() for p in PLACES} | GENERIC
+
+    def words(l):
+        return {w.lower() for t in l["terms"] for w in t.replace("-", " ").split() if len(w) >= 4 and w.lower() not in skip}
     mine = words(line)
-    return any(len(mine & words(o)) >= 1 and o.get("place") == line.get("place") for o in others)
+    return any(o.get("place") == line.get("place") and mine & words(o) for o in others)
 
 
 def open_line(e):
