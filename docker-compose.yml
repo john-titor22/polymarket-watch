@@ -6,8 +6,26 @@ services:
     ports:
       - "127.0.0.1:4370:7790"
     env_file:
-      - path: .env          # ETHERSCAN_API_KEY=... (optional, gitignored)
+      - path: .env          # ETHERSCAN_API_KEY, TELEGRAM_* (gitignored, server only)
         required: false
+    environment:
+      - OLLAMA_URL=http://ollama:11434
     volumes:
-      - ./runtime:/runtime  # live watchlist + wallet cache
+      - ./runtime:/runtime  # live watchlist, wallet cache, alerts, paper log, stories
     mem_limit: 512m
+    depends_on:
+      - ollama
+
+  # Local story writer (free, CPU only). Not published to the network: only polymarket-watch reaches it.
+  ollama:
+    image: ollama/ollama:0.12.6
+    container_name: polymarket-ollama
+    restart: unless-stopped
+    volumes:
+      - ./ollama:/root/.ollama   # downloaded models
+    environment:
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_KEEP_ALIVE=10m   # free the RAM 10 min after the last story
+    cpus: 3
+    mem_limit: 8g

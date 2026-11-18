@@ -5,3 +5,4 @@ runtime
 data/wallet_cache.json
 data/live.json
 data/serve.*
+ollama
