@@ -4,6 +4,8 @@
 
 - every 10 min: live.refresh() (open world-event markets, scored long-shot buyers) -> /api/live
 - every 15 s:   newest trades >= $500 across Polymarket, kept when they hit a market on the map -> /api/pulses
+- /api/brief:   morning brief (top 3 hot markets, wallets on watch, alerts 24h) for Hamid
+- /api/paper:   paper-trading log (price at alert vs later)
 - /api/cases:   the backtest cases + funding links, pinned on the globe as reference
 Local only (127.0.0.1), read-only, public data.
 """
@@ -16,6 +18,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import alerts
 import live
 from scan import D, get
 
@@ -42,6 +45,10 @@ def refresher():
         try:
             STATE["status"] = "refreshing watchlist"
             data = live.refresh()
+            try:
+                alerts.process(data)
+            except Exception as e:
+                print("alerts failed:", e, flush=True)
             with LOCK:
                 STATE["live"] = data
             STATE["status"] = "ok"
@@ -134,6 +141,12 @@ class H(SimpleHTTPRequestHandler):
             since = int(parse_qs(u.query).get("since", ["0"])[0])
             with LOCK:
                 return self._json([p for p in STATE["pulses"] if p["ts"] > since])
+        if u.path == "/api/brief":
+            with LOCK:
+                return self._json(alerts.brief(STATE["live"] or {"markets": []}))
+        if u.path == "/api/paper":
+            p = alerts._load(alerts.PAPER_F, [])
+            return self._json({"stats": alerts.paper_stats(p), "log": p[-200:]})
         if u.path == "/api/cases":
             return self._json(cases())
         return super().do_GET()
