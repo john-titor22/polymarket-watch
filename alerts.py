@@ -21,6 +21,7 @@ records the price at alert time and re-reads it at +1h, +6h, +24h, +72h and at r
 """
 import json
 import os
+import re
 import queue
 import sys
 import threading
@@ -112,8 +113,37 @@ def owner():
     return str(_env("TELEGRAM_CHAT_ID") or "")
 
 
-def channel():
-    return str(_load(CHANNEL_F, {}).get("id") or "")
+def channels():
+    """{"en": chat id, "fr": chat id}: Poly Watch (English) and Poly Watch FR (French)."""
+    c = _load(CHANNEL_F, {})
+    if "id" in c:                                   # first format: one channel, English
+        c = {"en": c}
+    return {lg: str(v["id"]) for lg, v in c.items() if isinstance(v, dict) and v.get("id")}
+
+
+def channel(lg="en"):
+    return channels().get(lg, "")
+
+
+def chan_lang(chat):
+    return next((lg for lg, c in channels().items() if c == str(chat)), None)
+
+
+def publish(build, meta):
+    """A feed post: built in each channel's language (build(lg) -> text) and sent to every channel. Without
+    channels it goes to the boss in the post's own language."""
+    chans = channels()
+    if not chans:
+        return send(build(meta.get("lang", "en")), meta)
+    ok = False
+    for lg, cid in chans.items():
+        try:
+            txt = build(lg)
+        except Exception as e:
+            print("publish build failed:", lg, type(e).__name__, e, flush=True)
+            continue
+        ok = send(txt, {**meta, "lang": lg}, chat=cid) or ok
+    return ok
 
 
 def bot_name():
@@ -131,9 +161,10 @@ def _keyboard(meta, chosen=(), chat=None):
     for row in BUTTONS[kind][lg if lg in BUTTONS[kind] else "en"]:
         r = []
         for label, v in row:
-            if v == "more" and chat and chat == channel() and meta.get("_mid") and bot_name():
-                # in the channel, the story opens in a private chat with the bot (deep link)
-                r.append({"text": label, "url": f"https://t.me/{bot_name()}?start=s{meta['_mid']}"})
+            if v == "more" and chat and chan_lang(chat) and meta.get("_mid") and bot_name():
+                # in a channel, the story opens in a private chat with the bot (deep link: s = EN, f = FR channel)
+                pre = "f" if chan_lang(chat) == "fr" else "s"
+                r.append({"text": label, "url": f"https://t.me/{bot_name()}?start={pre}{meta['_mid']}"})
             else:
                 r.append({"text": ("✓ " if v in chosen else "") + label, "callback_data": v})
         rows.append(r)
@@ -146,7 +177,7 @@ def send(text, meta=None, reply_to=None, chat=None):
     was sent and what readers did with it."""
     if not chat:
         public = meta and meta.get("kind") not in OWNER_KINDS
-        chat = (channel() if public else "") or owner()
+        chat = (channel(meta.get("lang", "en")) or channel() if public else "") or owner()
     if not chat:
         return False
     chat = str(chat)
@@ -159,7 +190,7 @@ def send(text, meta=None, reply_to=None, chat=None):
     ok = bool(r and r.get("ok"))
     if ok and meta:
         mid = r["result"]["message_id"]
-        if chat == channel() and meta.get("kind") == "chapter":   # now the deep link can name this post
+        if chan_lang(chat) and meta.get("kind") == "chapter":     # now the deep link can name this post
             telegram("editMessageReplyMarkup", chat_id=chat, message_id=mid,
                      reply_markup=_keyboard({**meta, "_mid": mid}, chat=chat))
         with _log_lock:
@@ -206,14 +237,19 @@ def _connect_channel(m):
     ch, status = m["chat"], m["new_chat_member"]["status"]
     if ch.get("type") != "channel" or str(m.get("from", {}).get("id")) != owner():
         return
+    c = _load(CHANNEL_F, {})
+    if "id" in c:
+        c = {"en": c}
     if status == "administrator":
-        _save(CHANNEL_F, {"id": ch["id"], "title": ch.get("title"), "ts": int(time.time())})
-        link = (telegram("exportChatInviteLink", chat_id=ch["id"]) or {}).get("result")
-        send(f"✅ Connected to <b>{_esc(ch.get('title'))}</b>. Stories, alerts and the morning digest now go there; "
-             f"weekly notes stay here.\nInvite link: {_esc(link or 'make one in the channel settings')}", chat=owner())
-    elif status in ("left", "kicked") and channel() == str(ch["id"]):
-        _save(CHANNEL_F, {})
-        send("Removed from the channel: posts come back here.", chat=owner())
+        lg = "fr" if re.search(r"\bFR\b|fran[cç]", ch.get("title") or "", re.I) else "en"
+        c[lg] = {"id": ch["id"], "title": ch.get("title"), "ts": int(time.time())}
+        _save(CHANNEL_F, c)
+        send(f"✅ Connected to <b>{_esc(ch.get('title'))}</b> ({'French' if lg == 'fr' else 'English'}). "
+             "Stories, alerts and the morning digest now go there; your notes stay here.", chat=owner())
+    elif status in ("left", "kicked"):
+        c = {lg: v for lg, v in c.items() if str(v.get("id")) != str(ch["id"])}
+        _save(CHANNEL_F, c)
+        send(f"Removed from {_esc(ch.get('title'))}.", chat=owner())
 
 
 def _private(msg, chat):
@@ -223,7 +259,8 @@ def _private(msg, chat):
     lg = "fr" if (msg.get("from", {}).get("language_code") or "").startswith("fr") else "en"
     if text.startswith("/start"):
         arg = text.split(maxsplit=1)[1] if " " in text else ""
-        meta = _sent_meta(int(arg[1:]), channel()) if arg[:1] == "s" and arg[1:].isdigit() else None
+        cl = {"s": "en", "f": "fr"}.get(arg[:1])
+        meta = _sent_meta(int(arg[1:]), channel(cl)) if cl and arg[1:].isdigit() else None
         line = _line(meta)
         if line:
             send(storylines.story_so_far(line, _load(RUNTIME / "live.json", {})),
@@ -256,7 +293,7 @@ def _feedback(u):
         return _connect_channel(u["my_chat_member"])
     if cq:
         chat = str(cq["message"]["chat"]["id"])
-        if chat not in (owner(), channel()) and cq["message"]["chat"].get("type") != "private":
+        if chat != owner() and not chan_lang(chat) and cq["message"]["chat"].get("type") != "private":
             return
         mid, vote = cq["message"]["message_id"], cq.get("data")
         meta = _sent_meta(mid, chat) or {}
@@ -494,8 +531,8 @@ def _age(d, lg):
     return f"créé il y a {d:.0f} jour{'s' if d >= 2 else ''}" if lg == "fr" else f"{d:.0f} day{'s' if d >= 2 else ''} old"
 
 
-def wallet_msg(m, w):
-    lg = lang_of(m)
+def wallet_msg(m, w, lg=None):
+    lg = lg or lang_of(m)
     who = _esc(w["name"] or w["pseudonym"] or w["wallet"][:10])
     now_px = price_of(m, w["outcome"])
     why = ", ".join(FP_WHY[lg].get(k, k) for k, v in sorted(w["fp_parts"].items(), key=lambda x: -x[1]) if v)
@@ -522,9 +559,9 @@ def wallet_msg(m, w):
     return f"🚨 <b>{head}</b>\n<i>{_esc(m['question'])}</i>\n\n{body}\n\n{tail}"
 
 
-def surge_msg(s):
+def surge_msg(s, lg=None):
     m = s["m"]
-    lg = lang_of(m)
+    lg = lg or lang_of(m)
     k = len(s["wallets"])
     names = ", ".join(_esc(w["name"] or w["pseudonym"] or w["wallet"][:8]) for w in s["wallets"][:5])
     px = _pct(price_of(m, s["outcome"]) or 0, lg)
@@ -570,12 +607,20 @@ def make_brief(m, outcome, wallets, notify=True):
     import brief
     import story
     st = story.from_live(m, wallets, outcome)
-    rep = brief.write(st, os.environ.get("STORY_WRITER", "local"), lang=lang_of(m))
+    rep = brief.write(st, os.environ.get("STORY_WRITER", "local"), lang="en")
     name = f"{m['cond'][:12]}-{int(time.time())}"
     story.save(name, st, rep)
     url = f"{STORY_BASE}/stories/{name}.html"
-    sent = send(brief_msg(rep, url), {"kind": "brief", "cond": m["cond"], "story": name, "lang": lang_of(m)}) \
-        if notify else False
+    def build(lg):
+        if lg == "en":
+            return brief_msg(rep, url)
+        import tr
+        bs = rep["moments"][-6:]
+        out = tr.translate([rep["title"], rep["summary"], rep["verdict"]["why"]] + [b["text"] for b in bs], lg)
+        fr = {**rep, "lang": lg, "title": out[0], "summary": out[1], "verdict": {**rep["verdict"], "why": out[2]},
+              "moments": [{**b, "text": t} for b, t in zip(bs, out[3:])]}
+        return brief_msg(fr, url)
+    sent = publish(build, {"kind": "brief", "cond": m["cond"], "story": name, "lang": lang_of(m)}) if notify else False
     print(f"BRIEF {m['question'][:60]} -> {url} telegram={sent}", flush=True)
     return url
 
@@ -614,7 +659,7 @@ def process(data, notify=True):
         if prev and w["spent"] < 2 * prev["spent"]:          # re-alert only if the position doubled
             continue
         state["sent"][key] = {"ts": now, "spent": w["spent"]}
-        new.append(("wallet", m, w["outcome"], wallet_msg(m, w),
+        new.append(("wallet", m, w["outcome"], (lambda lg, m=m, w=w: wallet_msg(m, w, lg)),
                     {"wallet": w["wallet"], "score": w["adj"], "spent": w["spent"], "_wallets": [w]}))
     for s in surges(data):
         m = s["m"]
@@ -623,7 +668,7 @@ def process(data, notify=True):
         if prev and len(s["wallets"]) < prev["n"] + 2:
             continue
         state["sent"][key] = {"ts": now, "n": len(s["wallets"])}
-        new.append(("surge", m, s["outcome"], surge_msg(s), {"wallets": len(s["wallets"]), "usd": s["usd"],
+        new.append(("surge", m, s["outcome"], (lambda lg, s=s: surge_msg(s, lg)), {"wallets": len(s["wallets"]), "usd": s["usd"],
                                                               "_wallets": s["wallets"]}))
 
     briefs = {}
@@ -633,7 +678,7 @@ def process(data, notify=True):
         for w in ws:
             b[2][w["wallet"]] = w
         px = price_of(m, outcome)
-        sent = send(text, {"kind": kind, "cond": m["cond"], "lang": lang_of(m), **{k: v for k, v in info.items() if k != "_wallets"}}) if notify else False
+        sent = publish(text, {"kind": kind, "cond": m["cond"], "lang": lang_of(m), **{k: v for k, v in info.items() if k != "_wallets"}}) if notify else False
         paper.append({"id": f"{kind}-{m['cond'][:10]}-{now}", "type": kind, "ts": now, "cond": m["cond"],
                       "question": m["question"], "event_slug": m["event_slug"], "place": m["place"], "outcome": outcome,
                       "price": px, "checks": {}, "telegram": sent, **info})

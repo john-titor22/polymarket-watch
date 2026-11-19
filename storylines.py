@@ -544,29 +544,33 @@ def _outlets(ch, lg):
     return f"{first} and {n - 1} other outlet{'s' if n > 2 else ''}"
 
 
-def chapter_msg(line, ch):
-    """Short, human: the story's name, what happened in plain words, the odds, the source. The rest is behind
-    the 'Story so far' button."""
-    lg = ch.get("lang") or lang(line)
-    link = f'<a href="{_esc(ch["url"])}">{_outlets(ch, lg)}</a>' if ch.get("url") else _outlets(ch, lg)
+def _tx(texts, lg):
+    import tr
+    return tr.translate(texts, lg)
+
+
+def chapter_msg(line, ch, lg=None):
+    """Short, human: the story's name, what happened in plain words, the odds, every source and the market.
+    Written in `lg` (each channel's language); pieces in the other language are translated."""
+    lg = lg or ch.get("lang") or lang(line)
     body = ch.get("lead") or _short(ch["headline"], 200)
-    msg = f"<b>{_esc(line['name'])}</b>\n{_esc(body)}\n"
+    name, body, head, b = _tx([line["name"], body, _short(ch["headline"], 140), bet(line)], lg)
+    msg = f"<b>{_esc(name)}</b>\n{_esc(body)}\n"
     if line.get("scout") and ch.get("n") == 1:
         msg = ("<i>🔎 Nouvelle histoire : la cote bouge et personne ne la suivait</i>\n" if lg == "fr" else
                "<i>🔎 New story: the odds are moving and nobody was following it</i>\n") + msg
-    if ch.get("lead") and (lg != "fr" or is_fr(ch["headline"])):     # French posts quote French headlines only
-        msg += f"<i>« {_esc(_short(ch['headline'], 140))} »</i>\n" if lg == "fr" else \
-            f"<i>“{_esc(_short(ch['headline'], 140))}”</i>\n"
+    if ch.get("lead"):
+        msg += f"<i>« {_esc(head)} »</i>\n" if lg == "fr" else f"<i>“{_esc(head)}”</i>\n"
     if ch.get("price") is not None:
-        msg += f"\n<b>{_odds(line, ch['price'], lg)}</b>"
+        msg += f"\n<b>{_esc(b)} : {_pct(ch['price'], lg)}</b>" if lg == "fr" else f"\n<b>{_esc(b)}: {_pct(ch['price'], lg)}</b>"
         prev = line["chapters"][-2] if len(line["chapters"]) > 1 else None
         if ch.get("prev_price") is not None and prev:
             was = _pct(ch["prev_price"], lg)
             msg += (f" · {was} le {_d(prev['found'], lg)}" if lg == "fr" else f" · was {was} on {_d(prev['found'])}") \
                 if abs(ch["prev_price"] - ch["price"]) >= 0.005 else (" · stable" if lg == "fr" else " · unchanged")
         msg += "\n"
-    srcs = _sources_line(ch, lg)
-    msg += (srcs or link) + "\n" + _market(line, lg)
+    link = f'<a href="{_esc(ch["url"])}">{_outlets(ch, lg)}</a>' if ch.get("url") else _outlets(ch, lg)
+    msg += (_sources_line(ch, lg) or link) + "\n" + _market(line, lg)
     return msg
 
 
@@ -616,8 +620,9 @@ def _px_ago(line, secs, t):
     return old[-1] if old else None
 
 
-def digest_msg(st, data):
-    """A morning text: what moved, in a line or two each; the quiet ones in one line. France in French."""
+def digest_msg(st, data, lg="en"):
+    """The morning text for someone who may be new: each story with its odds and 24 h direction, every headline
+    linked with its outlet, and the market link. Written in `lg`; other-language pieces are translated."""
     t = now()
     pnow = {m["cond"]: m["prices"][0] for m in data.get("markets", [])}
     chg = {m["cond"]: m.get("change24") for m in data.get("markets", [])}
@@ -639,36 +644,52 @@ def digest_msg(st, data):
                      "rank": move * 100 + sum(c.get("impact") or 3 for c in new) + (5 if l.get("followed") else 0)})
     active = sorted([r for r in rows if r["new"] or r["move"] >= 0.02], key=lambda r: -r["rank"])[:6]
     quiet = [r for r in rows if r not in active]
-    day = f"{local(t):%a} {local(t).day} {local(t):%b}"
-    title = "Good morning" if local(t).hour < 12 else "Where things stand"
     n = len(active)
-    head = {0: "No news on the stories we follow in the last 24 hours.",
-            1: "One story had news in the last 24 hours."}.get(n, f"{n} stories had news in the last 24 hours.")
-    intro = (f"<b>{title} · {day}</b>\n{head}\n<i>% = the chance bettors give it now · ▲▼ = change since yesterday. "
-             f"Tap a headline to read it, or the market link to see the bet.</i>\n")
+    if lg == "fr":
+        day = f"{JOURS[local(t).weekday()]} {local(t).day} {MOIS[local(t).month - 1]}"
+        title = "Bonjour" if local(t).hour < 12 else "Le point"
+        head = {0: "Rien de neuf sur nos histoires ces dernières 24 heures.",
+                1: "Une histoire a bougé ces dernières 24 heures."}.get(n, f"{n} histoires ont eu du nouveau ces dernières 24 heures.")
+        intro = (f"<b>{title} · {day}</b>\n{head}\n<i>% = la probabilité que donnent les parieurs · ▲▼ = évolution depuis "
+                 f"hier. Touchez un titre pour le lire, ou le lien du marché pour voir le pari.</i>\n")
+    else:
+        day = f"{local(t):%a} {local(t).day} {local(t):%b}"
+        title = "Good morning" if local(t).hour < 12 else "Where things stand"
+        head = {0: "No news on the stories we follow in the last 24 hours.",
+                1: "One story had news in the last 24 hours."}.get(n, f"{n} stories had news in the last 24 hours.")
+        intro = (f"<b>{title} · {day}</b>\n{head}\n<i>% = the chance bettors give it now · ▲▼ = change since yesterday. "
+                 f"Tap a headline to read it, or the market link to see the bet.</i>\n")
+    want = []
+    for r in rows:
+        want += [r["l"]["name"], bet(r["l"])]
+    for r in active:
+        c = r["top"]
+        want.append((c.get("lead") if c else "") or r["l"].get("state") or "")
+        want += [_short(c["headline"], 110) for c in r["new"]]
+    TX = dict(zip(want, _tx(want, lg)))
+    T = lambda x: TX.get(x, x)
 
     def block(r, max_items):
-        l, lg = r["l"], lang(r["l"])
+        l = r["l"]
         star = "⭐ " if l.get("followed") else ""
-        out = f"\n{star}<b>{_esc(l['name'])}</b>\n"
+        out = f"\n{star}<b>{_esc(T(l['name']))}</b>\n"
         if r["p"] is not None:
             tr = _trend(r["p"], r["p24"], lg)
-            out += f"{_esc(bet(l))} : <b>{_pct(r['p'], lg)}</b>" if lg == "fr" else f"{_esc(bet(l))}: <b>{_pct(r['p'], lg)}</b>"
+            out += f"{_esc(T(bet(l)))} : <b>{_pct(r['p'], lg)}</b>" if lg == "fr" else f"{_esc(T(bet(l)))}: <b>{_pct(r['p'], lg)}</b>"
             out += (f" · {tr}" if tr else "") + "\n"
         c = r["top"]
         text = (c.get("lead") if c else "") or l.get("state") or ""
         if text:
-            out += f"{_esc(text)}\n"
+            out += f"{_esc(T(text))}\n"
         chs = sorted(r["new"], key=lambda c: (-(c.get("impact") or 3), -c["ts"]))
         for c in chs[:max_items]:
             ls = _links(c)
             if not ls:
                 continue
             src, url = ls[0]
-            fr_ok = lg != "fr" or is_fr(c["headline"])
-            txt = _short(c["headline"], 110) if fr_ok else f"Article de {src} (en anglais)"
+            txt = T(_short(c["headline"], 110))
             also = " · ".join(f'<a href="{_esc(u)}">{_esc(s2)}</a>' for s2, u in ls[1:6])
-            out += f'• <a href="{_esc(url)}">{_esc(txt)}</a>' + (f" — {_esc(src)}" if fr_ok else "") + \
+            out += f'• <a href="{_esc(url)}">{_esc(txt)}</a> — {_esc(src)}' + \
                 (f"\n   {'aussi' if lg == 'fr' else 'also'}: {also}" if also else "") + "\n"
         if len(chs) > max_items:
             more = len(chs) - max_items
@@ -678,26 +699,28 @@ def digest_msg(st, data):
 
     quiet_txt = ""
     if quiet:
-        quiet_txt = "\n<i>Nothing new on:</i> " + " · ".join(
-            f'<a href="{_esc(market_url(r["l"]))}">{_esc(r["l"]["name"])}</a>'
-            + (f" {_pct(r['p'], lang(r['l']))}" if r["p"] is not None else "") for r in quiet)
+        quiet_txt = ("\n<i>Rien de neuf :</i> " if lg == "fr" else "\n<i>Nothing new on:</i> ") + " · ".join(
+            f'<a href="{_esc(market_url(r["l"]))}">{_esc(T(r["l"]["name"]))}</a>'
+            + (f" {_pct(r['p'], lg)}" if r["p"] is not None else "") for r in quiet)
     for max_items in (6, 4, 3, 2, 1):           # Telegram's limit is ~4000 visible characters
         out = intro + "".join(block(r, max_items) for r in active) + quiet_txt
         if len(re.sub(r"<[^>]+>", "", out)) < 3800:
             break
-    try:                                       # what the daily review changed overnight, once
+    return out.rstrip()
+
+
+def hunt_note(st):
+    """What the daily review changed overnight: to the boss alone, once."""
+    try:
         f = RUNTIME / "hunt_note.txt"
         mt = int(f.stat().st_mtime)
-        if now() - mt < 20 * 3600 and st.get("hunt_note_ts") != mt and f.read_text(encoding="utf-8").strip():
+        txt = f.read_text(encoding="utf-8").strip()
+        if now() - mt < 20 * 3600 and st.get("hunt_note_ts") != mt and txt:
             import alerts
-            if alerts.channel():       # readers don't need the editor's notes: those go to the boss alone
-                alerts.send(f.read_text(encoding="utf-8").strip(), {"kind": "hunt"})
-            else:
-                out += "\n\n" + f.read_text(encoding="utf-8").strip()
+            alerts.send(txt, {"kind": "hunt"})
             st["hunt_note_ts"] = mt
     except Exception:
         pass
-    return out.rstrip()
 
 
 def send(text, meta=None):
@@ -765,8 +788,9 @@ def tick(data, paper=(), notify=True, force=False, log=print):
                 kept.append(l)
         save(st)
         if notify and local(t).hour >= DIGEST_HOUR and st["digest_day"] != today and st["lines"]:
-            msg = digest_msg(st, data)
-            if msg and send(msg, {"kind": "digest", "day": today}):
+            import alerts
+            if alerts.publish(lambda lg: digest_msg(st, data, lg) or "", {"kind": "digest", "day": today}):
+                hunt_note(st)
                 st["digest_day"] = today
                 save(st)
         if st.get("evolve_day") != today and local(t).hour >= DIGEST_HOUR:
@@ -842,7 +866,9 @@ def tick(data, paper=(), notify=True, force=False, log=print):
         for l, ch in sorted(worth, key=lambda x: (-len(x[1]["moves"]), -x[1].get("impact", 0), -x[1].get("outlets", 1))):
             if len(st["posts"]) >= MAX_POSTS_DAY or not notify:
                 break
-            if send(chapter_msg(l, ch), {"kind": "chapter", "line": l["id"], "n": ch["n"], "lang": lang(l)}):
+            import alerts
+            if alerts.publish(lambda lg, l=l, ch=ch: chapter_msg(l, ch, lg),
+                              {"kind": "chapter", "line": l["id"], "n": ch["n"], "lang": lang(l)}):
                 ch["posted"] = True
                 st["posts"].append(t)
         save(st)
