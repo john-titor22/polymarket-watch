@@ -661,8 +661,9 @@ def story_so_far(line, data=None, lg=None):
         first = next((x for x in then if x is not None), None)
         if first is not None and abs(first - p) >= 0.005:
             pts = round((p - first) * 100)
-            out += (f" ({'+' if pts > 0 else ''}{pts} pts depuis le {_d(chs[0]['ts'], lg)})" if lg == "fr"
-                    else f" ({'+' if pts > 0 else ''}{pts} pts since {_d(chs[0]['ts'])})")
+            u = 'pts' if abs(pts) > 1 else 'pt'
+            out += (f" ({'+' if pts > 0 else ''}{pts} {u} depuis le {_d(chs[0]['ts'], lg)})" if lg == "fr"
+                    else f" ({'+' if pts > 0 else ''}{pts} {u} since {_d(chs[0]['ts'])})")
     return out + "\n" + _market(line, lg)
 
 
