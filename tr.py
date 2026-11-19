@@ -42,7 +42,8 @@ def _keep(src, out, names=()):
 GLOSSARY = ("Glossary: ceasefire = cessez-le-feu, PM / prime minister = Premier ministre, regime = régime (le régime "
             "iranien), "
             "poll = sondage, runoff = second tour, the Knesset = la Knesset, Netanyahu = Netanyahou, "
-            "tanker = pétrolier, trade = commerce, court = la justice, Genoa (PP headquarters in Madrid) = Génova. "
+            "tanker = pétrolier, trade = commerce, court = la justice, Genoa (PP headquarters in Madrid) = Génova, IAEA = AIEA, "
+            "nuclear watchdog = gendarme du nucléaire (l'AIEA), deny access = refuser l'accès. "
             "Adjectives go after the noun (le régime iranien). ")
 FIXES_F = RUNTIME / "tr_fixes.json"
 
