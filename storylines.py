@@ -439,24 +439,41 @@ def bet(line):
     return line.get("bet") or line["markets"][0]["question"].rstrip("?")
 
 
+def _subjects(q):
+    """Proper names in the market question ('Benjamin Netanyahu', 'Israel'), the words a label must keep."""
+    return {w for w in re.findall(r"[^\W\d_][\w-]*", q) if w[:1].isupper() and w.lower() not in
+            {"will", "who", "what", "which", "next", "prime", "minister", "president", "presidential", "election",
+             "general", "yes", "no", "by", "before"}}
+
+
+def plain_question(q):
+    """Fallback label: the question itself."""
+    return q.strip().rstrip("?")
+
+
 def ensure_labels(line, log=print):
-    """Once per storyline: a human name and the bet in plain words, in the storyline's language."""
+    """Once per storyline: a human name and the bet in plain words, in the storyline's language. Both must name
+    the market's subject (a name from the question); otherwise the plain question is used."""
     if line.get("bet") and line.get("labels_lang") == lang(line):
         return
     fr = lang(line) == "fr"
+    q = line["markets"][0]["question"]
+    subj = _subjects(q)
     try:
-        out = llm(f"Prediction market: \"{line['markets'][0]['question']}\" (event: {line['event']}).\n"
-                  "name: the news story behind it, 2-4 words, like a newspaper section title (no 'odds', 'betting', "
-                  "'market', 'speculation').\n"
-                  "bet: what a Yes means, 2-6 plain words, e.g. 'Netanyahu stays PM', 'Regime falls by 2027'.\n"
-                  + ("Write both in French.\n" if fr else ""),
-                  {"name": {"type": "string"}, "bet": {"type": "string"}}, MODEL)
+        out = llm(f"Prediction market question: \"{q}\" (event: {line['event']}).\n"
+                  "name: the news story behind it, 2-4 words, like a newspaper section title, naming the main "
+                  "person or place (e.g. 'Netanyahu's future', 'Iran regime', 'Spain election').\n"
+                  "bet: what a Yes means, 2-6 plain words, naming the person or place, e.g. 'Netanyahu stays PM', "
+                  "'Iran regime falls by 2027', 'Mélenchon wins in 2027'. It must mean exactly the question, nothing "
+                  "else.\n" + ("Write both in French (e.g. 'Mélenchon élu en 2027').\n" if fr else ""),
+                  {"name": {"type": "string"}, "bet": {"type": "string"}}, JUDGE_MODEL)
         name = clean_name(str(out.get("name") or ""), line)
         b = re.sub(r"\s+", " ", str(out.get("bet") or "")).strip(" .?")
-        if 2 <= len(b.split()) <= 8 and not re.search(r"\d", b.replace("2026", "").replace("2027", "").replace("2028", "")):
-            line["bet"] = b
-            line["name"] = name or line["name"]
-            line["labels_lang"] = lang(line)
+        names_it = lambda t: any(w.lower() in t.lower() for w in subj) if subj else True
+        line["bet"] = b if 2 <= len(b.split()) <= 8 and names_it(b) else plain_question(q)
+        if names_it(name):
+            line["name"] = name
+        line["labels_lang"] = lang(line)
     except Exception as ex:
         log(f"  labels failed for {line['name']}: {ex}")
 
