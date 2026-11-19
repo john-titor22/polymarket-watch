@@ -95,7 +95,7 @@ def validate(out, cur, line_ids, untold=(), open_ids=()):
                 else:
                     rej.append(f"lines.{lid}.{k}: bad list")
             elif k == "editor_note":
-                if isinstance(v, str) and len(v) <= 300:
+                if isinstance(v, str) and len(v) <= 400:
                     clean[k] = v
                 else:
                     rej.append(f"lines.{lid}.editor_note: too long")
@@ -105,7 +105,7 @@ def validate(out, cur, line_ids, untold=(), open_ids=()):
                     clean[k] = v
                 else:
                     rej.append(f"lines.{lid}.{k}: out of range")
-        lines[lid] = clean
+        lines[lid] = {**(lines.get(lid) or {}), **clean}   # a rejected field keeps the old value
     tu["lines"] = lines
     if isinstance(new.get("style_notes"), str) and len(new["style_notes"]) <= 600:
         tu["style_notes"] = new["style_notes"]
