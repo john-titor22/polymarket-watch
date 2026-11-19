@@ -67,6 +67,7 @@ def audit(line, ch, earlier):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     days = int(sys.argv[sys.argv.index("--days") + 1]) if "--days" in sys.argv else 2
     if "--local" not in sys.argv:
         pull()

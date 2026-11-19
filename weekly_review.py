@@ -28,7 +28,9 @@ LIST_KEYS = {"extra_soft": 30, "theatres": 40, "tier1": 60, "tier2": 80, "blocke
 STYLE = """What the boss wants from the feed (his words, 2026-11-19): "our main source of intel around the world";
 posts "easy to read, not AI looking and user friendly to interact with"; French-targeted stories in French, the rest
 in English; the news search must keep evolving, not stay stuck with the same search process. Accuracy first:
-wrong-topic or repeated chapters are the worst failure, then AI-sounding text, then missed developments."""
+wrong-topic or repeated chapters are the worst failure, then AI-sounding text, then missed developments.
+Note: sent-message logging, taps, impact scores and leads started on 2026-11-19 (feed v3); chapters before that
+have none of them. That is not a bug."""
 
 
 def load(f, d):
@@ -54,7 +56,7 @@ def validate(out, cur, line_ids):
         if k not in new:
             continue
         v = new[k]
-        if not isinstance(v, list) or not all(isinstance(x, str) and 0 < len(x) <= 80 for x in v):
+        if not isinstance(v, list) or not all(isinstance(x, str) and 0 < len(x) <= 160 for x in v):
             rej.append(f"{k}: not a list of short strings")
             continue
         if k == "extra_soft":
@@ -117,6 +119,7 @@ def diff(a, b, path=""):
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     dry = "--dry" in sys.argv
     subprocess.run([sys.executable, str(ROOT / "review.py"), "--days", "7"], check=False, cwd=ROOT)
     report = (OUT / f"report-{datetime.now():%Y-%m-%d}.md").read_text(encoding="utf-8")[:60000]
@@ -169,6 +172,7 @@ weak sources, storylines whose search is stuck, stories the boss reacted to). Th
 Change only what the evidence supports. Keep what works."""
     (OUT / "weekly-prompt.txt").write_text(prompt, encoding="utf-8")
     out = ask_claude(prompt)
+    (OUT / f"weekly-raw-{datetime.now():%Y-%m-%d}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     tu, rules, rej = validate(out, cur, set(st["lines"]))
     changes = diff(cur, tu)
     md = [f"# Weekly review · {datetime.now():%Y-%m-%d}\n", "## Findings\n", out.get("findings", ""),

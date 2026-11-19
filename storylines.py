@@ -197,7 +197,8 @@ def fit(title, line):
         sides = [p for p in PLACES if p.lower() in ev]
         if not any(p.lower() in t for p in sides):
             return 0
-        if any(re.search(rf"\b{x}", t) and x not in ev for x in THEATRES):
+        theatres = THEATRES | {x.lower() for x in newsq.tuning().get("theatres", [])}
+        if any(re.search(rf"\b{re.escape(x)}", t) and x not in ev for x in theatres):
             return 0                                       # 'Israel ... Gaza despite ceasefire': another theatre
     return len(hits)
 
@@ -216,6 +217,16 @@ AI_TELLS = re.compile(r"\b(this development|significant(ly)?|notably|underscores
                       r"in a (major|significant) (move|development)|it remains to be seen|landscape|delve|"
                       r"cette évolution|souligne|notamment)\b", re.I)
 FR_PLACES = {"France", "French"}
+
+
+def writing_rules():
+    """Rules the weekly review added (runtime/writer_rules_extra.md), as one line for the judge prompt."""
+    try:
+        txt = (RUNTIME / "writer_rules_extra.md").read_text(encoding="utf-8")
+    except Exception:
+        return ""
+    return " ".join(re.sub(r"^-\s*(\(\d{4}-\d\d-\d\d\)\s*)?", "", l).strip() for l in txt.splitlines()
+                    if l.startswith("-"))[:1200]
 
 
 def tune(line):
@@ -318,7 +329,7 @@ def check_line(line, data, log=print):
     stake = f"{main['question']}" + (f" Yes trades at {px * 100:.0f}¢" if px is not None else "") + \
         (f", resolves {main['end']}" if main.get("end") else "")
     fr = lang(line) == "fr"
-    note = tune(line).get("editor_note")
+    note = " ".join(x for x in (tune(line).get("editor_note"), newsq.tuning().get("style_notes"), writing_rules()) if x)
     try:
         out = llm(f"MARKET: {stake}\nSTORYLINE: {line['name']}\n" + (f"EDITOR NOTE: {note}\n" if note else "") +
                   f"WHERE IT STOOD: {line.get('state') or '(new storyline)'}\nLAST CHAPTERS:\n{history}\n\n"
@@ -471,7 +482,7 @@ def ensure_labels(line, log=print):
         b = re.sub(r"\s+", " ", str(out.get("bet") or "")).strip(" .?")
         names_it = lambda t: any(w.lower() in t.lower() for w in subj) if subj else True
         line["bet"] = b if 2 <= len(b.split()) <= 8 and names_it(b) else plain_question(q)
-        if names_it(name):
+        if names_it(name) and all(n in q for n in re.findall(r"\d+", name)):   # no invented years
             line["name"] = name
         line["labels_lang"] = lang(line)
     except Exception as ex:

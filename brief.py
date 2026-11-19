@@ -299,7 +299,8 @@ def prompt(story, bs, v, lang="en"):
     tag = lambda b: "" if fb is None or b["kind"] != "news" else (" (BEFORE the first flagged buy)" if b["ts"] < fb
                                                                   else " (AFTER the first flagged buy)")
     lines = "\n".join(f"- [{b['when']}]{tag(b)} {b['draft']}" for b in bs)
-    return (f"{_rules()}\n\nMARKET: {story['question']}\nVERDICT: {v['label']}: {v['why']}\n\nKEY MOMENTS:\n{lines}\n\n"
+    style = newsq.tuning().get("style_notes", "")
+    return (f"{_rules()}\n{style}\n\nMARKET: {story['question']}\nVERDICT: {v['label']}: {v['why']}\n\nKEY MOMENTS:\n{lines}\n\n"
             "Write a headline (max 10 words) and a summary of exactly 2 short sentences: what happened, and what the "
             "flagged money did relative to the news. Use only the facts above. Write it the way a good reporter "
             "would text it to a friend: plain words, no 'notably', 'significant', 'amid', 'this development'.\n"
