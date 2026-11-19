@@ -200,8 +200,8 @@ def verdict(story):
         if not news24:
             return {"label": "money without news", "why": f"${usd:,.0f} of flagged buys, and no headline on this topic in "
                     "the 24 hours before the first one. Watch for news."}
-        return {"label": "open", "why": f"${usd:,.0f} of flagged buys; {len(news24)} headline(s) on this topic in the 24 "
-                "hours before the first one, so the buying may just follow the news."}
+        return {"label": "open", "why": f"${usd:,.0f} of flagged buys; {len(news24)} headline"
+                f"{'s' if len(news24) > 1 else ''} on this topic in the 24 hours before the first one."}
     t = anchors[0]["ts"]
     before = [e for e in money if e["ts"] < t]
     usd_b, usd = sum(e["usd"] for e in before), sum(e["usd"] for e in money)
@@ -280,24 +280,31 @@ def order_error(text, bs):
 
 # ---------------------------------------------------------------- writers
 def _rules():
-    try:
-        return (ROOT / "writer_rules.md").read_text(encoding="utf-8")
-    except Exception:
-        return ""
+    """writer_rules.md (in the code) + rules the weekly review added (runtime/writer_rules_extra.md)."""
+    out = ""
+    for f in (ROOT / "writer_rules.md", Path(os.environ.get("DATA_DIR", ROOT / "data")) / "writer_rules_extra.md"):
+        try:
+            out += f.read_text(encoding="utf-8") + "\n"
+        except Exception:
+            pass
+    return out.strip()
 
 
 def _first_buy(bs):
     return min((b["ts"] for b in bs if b["kind"] == "money"), default=None)
 
 
-def prompt(story, bs, v):
+def prompt(story, bs, v, lang="en"):
     fb = _first_buy(bs)
     tag = lambda b: "" if fb is None or b["kind"] != "news" else (" (BEFORE the first flagged buy)" if b["ts"] < fb
                                                                   else " (AFTER the first flagged buy)")
     lines = "\n".join(f"- [{b['when']}]{tag(b)} {b['draft']}" for b in bs)
     return (f"{_rules()}\n\nMARKET: {story['question']}\nVERDICT: {v['label']}: {v['why']}\n\nKEY MOMENTS:\n{lines}\n\n"
             "Write a headline (max 10 words) and a summary of exactly 2 short sentences: what happened, and what the "
-            "flagged money did relative to the news. Use only the facts above.\n"
+            "flagged money did relative to the news. Use only the facts above. Write it the way a good reporter "
+            "would text it to a friend: plain words, no 'notably', 'significant', 'amid', 'this development'.\n"
+            + ("Write the headline and summary in French. Keep amounts and prices exactly as written ($862, 14.0¢).\n"
+               if lang == "fr" else "") +
             'Answer JSON only: {"title": "...", "summary": "..."}')
 
 
@@ -323,7 +330,40 @@ def run_claude(p, n=None):
                           capture_output=True, text=True, encoding="utf-8", timeout=600).stdout
 
 
-def write(story, writer="local", log=print):
+def translate_fr(texts, writer="local"):
+    """Code-written English lines -> French, one call. A line whose numbers or names don't survive stays English."""
+    p = ("Translate each line into natural French (press style). Keep every amount, price, time, wallet name and "
+         "outlet name exactly as written ($862, 14.0¢, 13:17, 100ballesetunMarx). Same order, same count.\n\n"
+         + "\n".join(f"{i}. {t}" for i, t in enumerate(texts, 1)) + '\n\nAnswer JSON only: {"lines": ["...", ...]}')
+    try:
+        if writer == "claude":
+            raw = run_claude(p)
+        else:
+            body = json.dumps({"model": MODEL, "stream": False, "format": {"type": "object", "properties": {
+                "lines": {"type": "array", "items": {"type": "string"}}}, "required": ["lines"]},
+                "messages": [{"role": "user", "content": p}],
+                "options": {"temperature": 0.1, "num_ctx": 4096, "num_thread": 3}}).encode()
+            raw = json.load(urllib.request.urlopen(urllib.request.Request(
+                OLLAMA + "/api/chat", data=body, headers={"Content-Type": "application/json"}), timeout=1800))["message"]["content"]
+        out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1]).get("lines") or []
+    except Exception:
+        return texts
+    res = []
+    for i, t in enumerate(texts):
+        f = str(out[i]).strip() if i < len(out) else ""
+        f = re.sub(r"^\d+\.\s*", "", f)
+        names = [w for w in subject_words(t) if w.startswith("0x") or re.search(r"\d|\.|[a-z][A-Z]", w)]
+        ok = f and not bad_numbers(f, _ok_set(t)) and all(w in f for w in names)   # wallets, outlets survive
+        res.append(f if ok else t)
+    return res
+
+
+VERDICT_FR = {"money without news": "argent sans nouvelle", "money ahead of news": "l'argent avant la nouvelle",
+              "money followed news": "l'argent après la nouvelle", "mixed": "mixte", "open": "ouvert",
+              "unclear": "incertain"}
+
+
+def write(story, writer="local", log=print, lang="en"):
     """Moments: the code's lines. Headline + summary: the writer (local / claude), checked; 'none' = code only."""
     t0 = time.time()
     v = verdict(story)
@@ -334,7 +374,7 @@ def write(story, writer="local", log=print):
     title, summary, check = story["question"], v["why"], "code only"
     if writer in ("local", "claude"):
         try:
-            raw = (run_local if writer == "local" else run_claude)(prompt(story, bs, v), len(bs))
+            raw = (run_local if writer == "local" else run_claude)(prompt(story, bs, v, lang), len(bs))
             out = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
             every = _ok_set(" ".join(b["draft"] for b in bs) + " " + v["why"] + " " + story["question"])
             t, sm = str(out.get("title") or "").strip(), str(out.get("summary") or "").strip()
@@ -347,8 +387,15 @@ def write(story, writer="local", log=print):
                 check = f"writer text rejected ({', '.join(bad) or 'empty or too long'})"
         except Exception as e:
             check = f"writer failed: {str(e)[:80]}"
+    if lang == "fr" and writer in ("local", "claude"):
+        fr = translate_fr([b["text"] for b in bs] + [v["why"]] + ([summary] if check != "ok" else []), writer)
+        for b, t in zip(bs, fr):
+            b["text"] = t
+        v = {**v, "label_fr": VERDICT_FR.get(v["label"], v["label"]), "why": fr[len(bs)]}
+        if check != "ok":
+            summary = fr[-1]
     secs = round(time.time() - t0)
     log(f"  done in {secs}s; headline/summary: {check}")
-    return {"title": title, "summary": summary, "verdict": v, "moments": bs,
+    return {"title": title, "summary": summary, "verdict": v, "moments": bs, "lang": lang,
             "writer": {"model": MODEL if writer == "local" else "claude (sonnet)" if writer == "claude" else "none",
                        "seconds": secs, "check": check}}

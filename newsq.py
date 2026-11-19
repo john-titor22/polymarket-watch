@@ -7,7 +7,27 @@ Used by storylines.py (chapters) and brief.py (news moments). Pure code, no mode
   - tier(source): 1 = wire/major outlet, 2 = known national outlet, 3 = unknown
   - cluster(head, heads): the other headlines on the same event in this fetch (= corroboration)
 """
+import json
+import os
 import re
+import time
+from pathlib import Path
+
+TUNING_F = Path(os.environ.get("DATA_DIR", Path(__file__).parent / "data")) / "tuning.json"
+_tuning = {"t": 0, "v": {}}
+
+
+def tuning():
+    """Knobs the reviews change without touching code (weekly Claude review writes it; re-read every minute):
+    extra_soft (regexes), theatres, tier1, tier2, blocked_sources, lines {storyline id: {add_terms, drop_terms,
+    add_queries, editor_note, min_impact, post_impact}}, style_notes."""
+    if time.time() - _tuning["t"] > 60:
+        try:
+            _tuning["v"] = json.loads(TUNING_F.read_text(encoding="utf-8"))
+        except Exception:
+            _tuning["v"] = {}
+        _tuning["t"] = time.time()
+    return _tuning["v"]
 
 TIER1 = ("reuters", "associated press", "apnews", "ap news", "afp", "bloomberg", "bbc", "financial times", "ft.com",
          "wall street journal", "wsj", "new york times", "nytimes", "washington post", "the guardian", "guardian",
@@ -36,7 +56,20 @@ latest breaking update exclusive""".split())
 
 
 def soft(title):
-    return bool(SOFT.search(title or ""))
+    if SOFT.search(title or ""):
+        return True
+    for rx in tuning().get("extra_soft", []):
+        try:
+            if re.search(rx, title or "", re.I):
+                return True
+        except re.error:
+            pass
+    return False
+
+
+def blocked(source):
+    s = (source or "").lower()
+    return any(b.lower() in s for b in tuning().get("blocked_sources", []) if b)
 
 
 def stems(title, drop=()):
@@ -65,9 +98,10 @@ def same_story(a, b, drop=(), at=0.5):
 
 def tier(source):
     s = (source or "").lower()
-    if any(k in s for k in TIER1):
+    tu = tuning()
+    if any(k in s for k in TIER1 + tuple(tu.get("tier1", []))):
         return 1
-    if any(k in s for k in TIER2):
+    if any(k in s for k in TIER2 + tuple(tu.get("tier2", []))):
         return 2
     return 3
 

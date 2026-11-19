@@ -190,7 +190,7 @@ def fit(title, line):
     """How many storyline terms the headline names. A headline matching only plain words ('ceasefire') must also
     name one of the event's countries, so a Gaza or Ukraine ceasefire doesn't join an Israel-Iran storyline."""
     t = title.lower()
-    hits = [w for w in line["terms"] if w.lower() in t]
+    hits = [w for w in terms(line) if w.lower() in t]
     strong = [w for w in hits if w[:1].isupper() or " " in w]
     if hits and not strong:
         ev = (line.get("event", "") + " " + (line.get("place") or "")).lower()
@@ -212,13 +212,49 @@ def prices_now(line, data):
     return out
 
 
+AI_TELLS = re.compile(r"\b(this development|significant(ly)?|notably|underscores?|highlights? the|amid|"
+                      r"in a (major|significant) (move|development)|it remains to be seen|landscape|delve|"
+                      r"cette évolution|souligne|notamment)\b", re.I)
+FR_PLACES = {"France", "French"}
+
+
+def tune(line):
+    return newsq.tuning().get("lines", {}).get(line["id"], {})
+
+
+def terms(line):
+    t = tune(line)
+    drop = {x.lower() for x in t.get("drop_terms", [])} | {x.lower() for x in line.get("banned_terms", [])}
+    return [w for w in dict.fromkeys(line["terms"] + t.get("add_terms", [])) if w.lower() not in drop]
+
+
+def queries(line):
+    t = tune(line)
+    return list(dict.fromkeys(line["queries"] + t.get("add_queries", [])))
+
+
+def lang(line):
+    return "fr" if line.get("place") in FR_PLACES else "en"
+
+
 def check_line(line, data, log=print):
     import story
     t_end = now()
     t_start = max(line.get("checked", 0), t_end - (3 if not line["primed"] else 1) * 86400)
     heads = []
-    for q in line["queries"][:2]:
-        heads += story.gdelt(q, t_start, t_end) + story.google_news(q, t_start, t_end)
+    qs = queries(line)
+    k = line.get("q_turn", 0) % max(1, len(qs) - 1)
+    line["q_turn"] = line.get("q_turn", 0) + 1
+    use = qs[:1] + qs[1:][k:k + 1]                          # the main query + one rotating angle per check
+    qstats = line.setdefault("qstats", {})
+    for q in use:
+        got = [h for h in story.gdelt(q, t_start, t_end) + story.google_news(q, t_start, t_end)
+               if not newsq.blocked(h.get("source"))]
+        heads += got
+        st_q = qstats.setdefault(q, [0, 0, 0])            # runs, headlines, headlines that fit the storyline
+        st_q[0] += 1
+        st_q[1] += len(got)
+        st_q[2] += sum(1 for h in got if fit(h["title"], line) >= 1)
     seen = set(line["seen"])
     drop = line["terms"] + sorted(PLACES)
     pool, uniq = [], set()                                  # every distinct headline in the window (corroboration)
@@ -229,11 +265,17 @@ def check_line(line, data, log=print):
             pool.append(h)
     recent = [c for c in line["chapters"] if t_end - c.get("found", c["ts"]) < 72 * 3600]
     cands, taken, dropped = [], [], {"soft": 0, "repeat": 0}
+    tstats = line.setdefault("tstats", {})                   # term -> [headlines matched, chapters, noise]
     for h in pool:
         if norm(h["title"]) in seen or fit(h["title"], line) < 1:
             continue
+        hit = [w for w in terms(line) if w.lower() in h["title"].lower()]
+        for w in hit:
+            tstats.setdefault(w, [0, 0, 0])[0] += 1
         if newsq.soft(h["title"]):
             dropped["soft"] += 1
+            for w in hit:
+                tstats[w][2] += 1
             continue
         if any(newsq.same_story(h["title"], c["headline"], drop) for c in recent):
             dropped["repeat"] += 1
@@ -275,8 +317,10 @@ def check_line(line, data, log=print):
     px = pnow.get(main["cond"])
     stake = f"{main['question']}" + (f" Yes trades at {px * 100:.0f}¢" if px is not None else "") + \
         (f", resolves {main['end']}" if main.get("end") else "")
+    fr = lang(line) == "fr"
+    note = tune(line).get("editor_note")
     try:
-        out = llm(f"MARKET: {stake}\nSTORYLINE: {line['name']}\n"
+        out = llm(f"MARKET: {stake}\nSTORYLINE: {line['name']}\n" + (f"EDITOR NOTE: {note}\n" if note else "") +
                   f"WHERE IT STOOD: {line.get('state') or '(new storyline)'}\nLAST CHAPTERS:\n{history}\n\n"
                   f"NEW HEADLINES:\n{listing}\n\n"
                   "pick: the ONE headline that reports a real new development for the market question (an action, "
@@ -287,10 +331,15 @@ def check_line(line, data, log=print):
                   "lean: \"yes\" if it makes Yes more likely, \"no\" if less likely, \"unclear\" otherwise.\n"
                   "why: one sentence, max 25 words: what it means for the market question.\n"
                   "state: max 2 short sentences: where the story stands now, from WHERE IT STOOD, the chapters and "
-                  "this headline.\nUse only what the headlines say. No numbers that are not in the headlines.",
+                  "this headline.\n"
+                  "lead: 1-2 short sentences, the way a sharp friend would text it: what happened and what it means "
+                  "for the bet. Plain words, active voice. No 'this development', 'significant', 'notably', "
+                  "'underscores', 'amid', no hype.\n"
+                  + ("Write why, state and lead in French (natural French press style).\n" if fr else "") +
+                  "Use only what the headlines say. No numbers that are not in the headlines.",
                   {"pick": {"type": "integer"}, "impact": {"type": "integer"},
                    "lean": {"type": "string", "enum": ["yes", "no", "unclear"]},
-                   "why": {"type": "string"}, "state": {"type": "string"}}, JUDGE_MODEL)
+                   "why": {"type": "string"}, "state": {"type": "string"}, "lead": {"type": "string"}}, JUDGE_MODEL)
         pick = int(out.get("pick") or 0)
     except Exception as ex:
         log(f"  [{line['name']}] model failed: {ex}")
@@ -300,7 +349,7 @@ def check_line(line, data, log=print):
         return None
     h = cands[pick - 1]
     impact = max(1, min(5, int(out.get("impact") or 1)))
-    if impact < MIN_IMPACT:
+    if impact < tune(line).get("min_impact", line.get("min_impact", MIN_IMPACT)):
         log(f"  [{line['name']}] best headline only impact {impact}: {h['title'][:70]}")
         return None
     if recent and t_end - line["last_chapter"] < CHAPTER_GAP and impact < 5 and not moves:
@@ -316,14 +365,22 @@ def check_line(line, data, log=print):
     if why and newsq.same_story(why, h["title"], (), 0.8):
         why = ""                                            # it only restated the headline
     state = clean(out.get("state"), 320)
+    lead = clean(out.get("lead"), 280)
+    if lead and AI_TELLS.search(lead):
+        lead = ""
     if state:
         line["state"] = state
     lean = out.get("lean") if out.get("lean") in ("yes", "no") else "unclear"
     prev_px = next((c.get("price") for c in reversed(line["chapters"]) if c.get("price") is not None), None)
     ch = {"ts": h["ts"], "headline": h["title"], "source": h["source"], "url": h["url"], "connects": why,
           "outlets": h["outlets"], "sources": h["sources"], "impact": impact, "lean": lean, "state": state,
+          "lead": lead, "lang": lang(line),
           "price": px, "prev_price": prev_px, "moves": moves, "found": t_end, "posted": False,
           "n": len(line["chapters"]) + 1}
+    for w in terms(line):
+        if w.lower() in h["title"].lower():
+            tstats.setdefault(w, [0, 0, 0])[1] += 1
+    ch["cluster"] = [x["title"] for x in next((g for g in taken if any(y["title"] == h["title"] for y in g)), [])][:8]
     line["chapters"].append(ch)
     line["last_chapter"] = t_end
     log(f"  [{line['name']}] chapter {ch['n']} (impact {impact}, {lean}): {h['title'][:80]}")
@@ -335,67 +392,151 @@ def _esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _d(ts):
-    return local(ts).strftime("%b %d")
+MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+JOURS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."]
 
 
-def _c(p):
-    return f"{p * 100:.1f}¢" if p < 0.1 else f"{p * 100:.0f}¢"
+def _d(ts, lg="en"):
+    t = local(ts)
+    return f"{t.day} {MOIS[t.month - 1]}" if lg == "fr" else t.strftime("%b ") + str(t.day)
 
 
-def _delta(a, b):
-    """'+2¢' / '−0.5¢' / 'flat', from price a to price b."""
+def _pct(p, lg="en"):
+    v = p * 100
+    s = f"{v:.1f}" if v < 1 else f"{v:.0f}"
+    return (s.replace(".", ",") + " %") if lg == "fr" else s + "%"
+
+
+def _pts(a, b, lg="en"):
+    """Change in percentage points, said plainly."""
     if a is None or b is None:
         return ""
     d = (b - a) * 100
-    if abs(d) < 0.5 and not (b < 0.1 and abs(d) >= 0.2):
-        return "flat"
-    s = f"{abs(d):.1f}" if abs(d) < 3 else f"{abs(d):.0f}"
-    return ("+" if d > 0 else "−") + s + "¢"
+    if abs(d) < 0.5:
+        return "stable" if lg == "fr" else "flat"
+    n = f"{abs(d):.0f}" if abs(d) >= 1 else f"{abs(d):.1f}"
+    pl = "s" if float(n) >= 2 else ""
+    if lg == "fr":
+        return ("+" if d > 0 else "−") + n.replace(".", ",") + " pt" + pl
+    return ("+" if d > 0 else "−") + n + " pt" + pl
 
 
-LEAN = {"yes": "↗ leans Yes", "no": "↘ leans No"}
+FR_WORDS = re.compile(r"\b(le|la|les|des|du|une|et|est|pour|sur|dans|avec|qui|au|aux|ne|pas|à)\b", re.I)
 
 
-def _src(ch):
-    srcs = ch.get("sources") or [ch["source"]]
-    n = ch.get("outlets") or 1
-    s = _esc(srcs[0])
-    return s + (f" + {n - 1} other outlet{'s' if n > 2 else ''}" if n > 1 else " (single source)")
-
-
-def chapter_msg(line, ch):
-    """Phone-first: what the market is, where the price is, what happened, why it matters, the story so far."""
-    mk = line["markets"][0]
-    msg = f"📖 <b>{_esc(line['name'])}</b> · chapter {ch['n']}\n<i>{_esc(mk['question'])}</i>\n"
-    if ch.get("price") is not None:
-        since = ch.get("prev_price")
-        prev = line["chapters"][-2] if len(line["chapters"]) > 1 else None
-        msg += f"Yes <b>{_c(ch['price'])}</b>"
-        if since is not None and prev:
-            msg += f" · {_delta(since, ch['price'])} since chapter {prev['n']} ({_d(prev['found'])})"
-        msg += "\n"
-    link = f'<a href="{_esc(ch["url"])}">{_esc(ch["headline"])}</a>' if ch.get("url") else _esc(ch["headline"])
-    msg += f"\n🆕 {link}\n<i>{_src(ch)} · {_d(ch['ts'])}</i>\n"
-    if ch.get("connects"):
-        msg += f"\n<b>Why it matters:</b> {_esc(ch['connects'])}\n"
-    tags = [t for t in (LEAN.get(ch.get("lean")), f"impact {ch['impact']}/5" if ch.get("impact") else "") if t]
-    if tags:
-        msg += f"<i>Model read: {' · '.join(tags)}</i>\n"
-    for mv in ch["moves"]:
-        if mv["cond"] != mk["cond"]:
-            msg += f"Also moved: {_esc(mv['question'])} {_c(mv['from'])} → {_c(mv['to'])}\n"
-    if ch.get("state"):
-        msg += f"\n<b>Where it stands:</b> {_esc(ch['state'])}\n"
-    before = [c for c in line["chapters"][:-1]][-3:]
-    if before:
-        msg += "\n<b>Before:</b>\n" + "".join(f"• {_d(c['ts'])} {_esc(_short(c['headline']))}\n" for c in before)
-    return msg.rstrip()
+def is_fr(text):
+    return len(FR_WORDS.findall(text or "")) >= 2
 
 
 def _short(h, n=90):
     h = re.sub(r"\s+[-–|]\s+[^-–|]{2,40}$", "", h).strip()        # trailing " - Outlet"
     return h if len(h) <= n else h[:n].rsplit(" ", 1)[0] + "…"
+
+
+def bet(line):
+    """What 'Yes' means, in a few words: 'Netanyahu stays PM'. Written once by the model, in the storyline's
+    language; until then the market question."""
+    return line.get("bet") or line["markets"][0]["question"].rstrip("?")
+
+
+def ensure_labels(line, log=print):
+    """Once per storyline: a human name and the bet in plain words, in the storyline's language."""
+    if line.get("bet") and line.get("labels_lang") == lang(line):
+        return
+    fr = lang(line) == "fr"
+    try:
+        out = llm(f"Prediction market: \"{line['markets'][0]['question']}\" (event: {line['event']}).\n"
+                  "name: the news story behind it, 2-4 words, like a newspaper section title (no 'odds', 'betting', "
+                  "'market', 'speculation').\n"
+                  "bet: what a Yes means, 2-6 plain words, e.g. 'Netanyahu stays PM', 'Regime falls by 2027'.\n"
+                  + ("Write both in French.\n" if fr else ""),
+                  {"name": {"type": "string"}, "bet": {"type": "string"}}, MODEL)
+        name = clean_name(str(out.get("name") or ""), line)
+        b = re.sub(r"\s+", " ", str(out.get("bet") or "")).strip(" .?")
+        if 2 <= len(b.split()) <= 8 and not re.search(r"\d", b.replace("2026", "").replace("2027", "").replace("2028", "")):
+            line["bet"] = b
+            line["name"] = name or line["name"]
+            line["labels_lang"] = lang(line)
+    except Exception as ex:
+        log(f"  labels failed for {line['name']}: {ex}")
+
+
+def _odds(line, p, lg):
+    return f"{_esc(bet(line))} : {_pct(p, lg)}" if lg == "fr" else f"{_esc(bet(line))}: {_pct(p, lg)}"
+
+
+def _outlets(ch, lg):
+    srcs = ch.get("sources") or [ch["source"]]
+    n = ch.get("outlets") or 1
+    first = _esc(srcs[0])
+    if n == 1:
+        return first
+    if lg == "fr":
+        return f"{first} et {n - 1} autre{'s' if n > 2 else ''} média{'s' if n > 2 else ''}"
+    return f"{first} and {n - 1} other outlet{'s' if n > 2 else ''}"
+
+
+def chapter_msg(line, ch):
+    """Short, human: the story's name, what happened in plain words, the odds, the source. The rest is behind
+    the 'Story so far' button."""
+    lg = ch.get("lang") or lang(line)
+    link = f'<a href="{_esc(ch["url"])}">{_outlets(ch, lg)}</a>' if ch.get("url") else _outlets(ch, lg)
+    body = ch.get("lead") or _short(ch["headline"], 200)
+    msg = f"<b>{_esc(line['name'])}</b>\n{_esc(body)}\n"
+    if ch.get("lead") and (lg != "fr" or is_fr(ch["headline"])):     # French posts quote French headlines only
+        msg += f"<i>« {_esc(_short(ch['headline'], 140))} »</i>\n" if lg == "fr" else \
+            f"<i>“{_esc(_short(ch['headline'], 140))}”</i>\n"
+    if ch.get("price") is not None:
+        msg += f"\n<b>{_odds(line, ch['price'], lg)}</b>"
+        prev = line["chapters"][-2] if len(line["chapters"]) > 1 else None
+        if ch.get("prev_price") is not None and prev:
+            was = _pct(ch["prev_price"], lg)
+            msg += (f" · {was} le {_d(prev['found'], lg)}" if lg == "fr" else f" · was {was} on {_d(prev['found'])}") \
+                if abs(ch["prev_price"] - ch["price"]) >= 0.005 else (" · stable" if lg == "fr" else " · unchanged")
+        msg += "\n"
+    msg += link
+    return msg
+
+
+def story_so_far(line, data=None):
+    lg = lang(line)
+    pnow = {m["cond"]: m["prices"][0] for m in (data or {}).get("markets", [])}
+    head = "L'histoire jusqu'ici" if lg == "fr" else "The story so far"
+    out = f"<b>{_esc(line['name'])} · {head}</b>\n"
+    if line.get("state"):
+        out += f"{_esc(line['state'])}\n"
+    out += "\n"
+    for c in line["chapters"][-8:]:
+        link = f'<a href="{_esc(c["url"])}">{_esc(_short(c["headline"], 100))}</a>' if c.get("url") else _esc(_short(c["headline"], 100))
+        out += f"• {_d(c['ts'], lg)} · {link}\n"
+    p = pnow.get(line["markets"][0]["cond"]) or line.get("prices", {}).get(line["markets"][0]["cond"])
+    hist = line.get("px_hist") or []
+    if p is not None:
+        out += f"\n<b>{_odds(line, p, lg)}</b>"
+        if hist and abs(hist[0][1] - p) >= 0.005:
+            out += (f" · {_pct(hist[0][1], lg)} le {_d(hist[0][0], lg)}" if lg == "fr"
+                    else f" · {_pct(hist[0][1])} on {_d(hist[0][0])}")
+    return out
+
+
+def answer(line, question, data=None):
+    """A reply to one of our posts: answer from what the storyline knows, in the language of the question."""
+    facts = "\n".join(f"- {datetime.fromtimestamp(c['ts'], timezone.utc):%b %d}: {c['headline']} ({c['source']})"
+                      for c in line["chapters"][-10:])
+    p = line.get("prices", {}).get(line["markets"][0]["cond"])
+    ctx = (f"MARKET: {line['markets'][0]['question']}" + (f" (Yes at {p * 100:.0f}%)" if p is not None else "") +
+           f"\nWHERE IT STANDS: {line.get('state') or '-'}\nHEADLINES:\n{facts}")
+    try:
+        out = llm(f"{ctx}\n\nQUESTION FROM THE READER: {question}\n\nanswer: 2-4 short, plain sentences, in the "
+                  "language of the question. Use only the facts above; if they don't answer it, say what is "
+                  "known and what isn't.", {"answer": {"type": "string"}}, MODEL)
+        a = re.sub(r"\s+", " ", str(out.get("answer") or "")).strip()
+    except Exception:
+        a = ""
+    nums = re.findall(r"\d[\d,.]*", a)
+    if not a or any(n.strip(".,") not in ctx for n in nums):
+        return story_so_far(line, data)
+    return f"{_esc(a)}"
 
 
 def _px_ago(line, secs, t):
@@ -404,7 +545,7 @@ def _px_ago(line, secs, t):
 
 
 def digest_msg(st, data):
-    """Morning digest: movers and new chapters first, the narrative line for each, quiet storylines collapsed."""
+    """A morning text: what moved, in a line or two each; the quiet ones in one line. France in French."""
     t = now()
     pnow = {m["cond"]: m["prices"][0] for m in data.get("markets", [])}
     lines = [l for l in st["lines"].values() if l["status"] == "open"]
@@ -413,41 +554,80 @@ def digest_msg(st, data):
     since = t - 86400
     rows = []
     for l in lines:
-        mk = l["markets"][0]
-        p = pnow.get(mk["cond"])
+        p = pnow.get(l["markets"][0]["cond"])
         p24 = _px_ago(l, 86400, t)
         new = [c for c in l["chapters"] if c.get("found", c["ts"]) >= since]
         top = max(new, key=lambda c: (c.get("impact") or 3, c.get("outlets") or 1, c["ts"])) if new else None
         move = abs(p - p24) if p is not None and p24 is not None else 0
         rows.append({"l": l, "p": p, "p24": p24, "new": new, "top": top, "move": move,
-                     "rank": move * 100 + sum(c.get("impact") or 3 for c in new)})
-    active = sorted([r for r in rows if r["new"] or r["move"] >= 0.02], key=lambda r: -r["rank"])
+                     "rank": move * 100 + sum(c.get("impact") or 3 for c in new) + (5 if l.get("followed") else 0)})
+    active = sorted([r for r in rows if r["new"] or r["move"] >= 0.02], key=lambda r: -r["rank"])[:6]
     quiet = [r for r in rows if r not in active]
-    n_new = sum(len(r["new"]) for r in rows)
-    out = f"☀️ <b>Storylines · {local(t):%a %b %d}</b>\n{len(lines)} followed · {n_new} new chapter(s) in 24 h\n"
-    for i, r in enumerate(active, 1):
-        l, mk = r["l"], r["l"]["markets"][0]
-        price = f"Yes {_c(r['p'])}" if r["p"] is not None else ""
-        if price and r["p24"] is not None:
-            price += f" ({_delta(r['p24'], r['p'])} 24 h)"
-        out += f"\n<b>{i}. {_esc(l['name'])}</b> · {price}\n<i>{_esc(_short(mk['question'], 80))}</i>\n"
-        if l.get("state"):
-            out += f"{_esc(l['state'])}\n"
-        if r["top"]:
-            c = r["top"]
-            link = f'<a href="{_esc(c["url"])}">{_esc(_short(c["headline"]))}</a>' if c.get("url") else _esc(_short(c["headline"]))
-            more = f" (+{len(r['new']) - 1} more)" if len(r["new"]) > 1 else ""
-            lean = {"yes": " ↗", "no": " ↘"}.get(c.get("lean"), "")
-            out += f"🆕 {link}{lean}{more}\n"
+    head = {0: "a quiet night", 1: "one story moved"}.get(len(active), f"{len(active)} stories moved")
+    out = f"<b>Good morning · {local(t):%a} {local(t).day} {local(t):%b}</b>\n{head[:1].upper() + head[1:]} overnight.\n"
+    for r in active:
+        l = r["l"]
+        lg = lang(l)
+        price = ""
+        if r["p"] is not None:
+            price = _pct(r["p"], lg) + (f" ({_pts(r['p24'], r['p'], lg)})" if r["p24"] is not None else "")
+        star = "⭐ " if l.get("followed") else ""
+        label = f"{_esc(l['bet'])} " if l.get("bet") else ""
+        out += f"\n{star}<b>{_esc(l['name'])}</b> · {label}{price}\n"
+        c = r["top"]
+        text = (c.get("lead") if c else "") or l.get("state") or ""
+        if text:
+            out += f"{_esc(text)}\n"
+        if c and c.get("url"):
+            more = len(r["new"]) - 1
+            extra = (f" (+{more} autre{'s' if more > 1 else ''})" if lg == "fr" else f" (+{more} more)") if more > 0 else ""
+            txt = _short(c["headline"], 80) if lg != "fr" or is_fr(c["headline"]) else \
+                f"Lire sur {(c.get('sources') or [c['source']])[0]}"
+            out += f'<a href="{_esc(c["url"])}">{_esc(txt)}</a>{extra}\n'
     if quiet:
-        out += "\n<b>Quiet:</b> " + ", ".join(
-            f"{_esc(r['l']['name'])} {_c(r['p'])}" if r["p"] is not None else _esc(r["l"]["name"]) for r in quiet) + "\n"
+        out += "\n<i>Quiet: " + ", ".join(
+            f"{_esc(r['l']['name'])} {_pct(r['p'], lang(r['l']))}" if r["p"] is not None else _esc(r["l"]["name"])
+            for r in quiet) + "</i>"
     return out.rstrip()
 
 
 def send(text, meta=None):
     import alerts
     return alerts.send(text, meta)
+
+
+# ---------------------------------------------------------------- reader actions (buttons), applied on each tick
+ACTIONS_F = RUNTIME / "actions.json"
+
+
+def queue_action(a):
+    try:
+        acts = json.loads(ACTIONS_F.read_text(encoding="utf-8"))
+    except Exception:
+        acts = []
+    acts.append({**a, "ts": now()})
+    ACTIONS_F.write_text(json.dumps(acts, ensure_ascii=False), encoding="utf-8")
+
+
+def apply_actions(st, log=print):
+    try:
+        acts = json.loads(ACTIONS_F.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    for a in acts:
+        l = st["lines"].get(a.get("line"))
+        if not l:
+            continue
+        if a["do"] == "follow":
+            l["followed"] = not l.get("followed")
+            l.pop("muted", None)
+        elif a["do"] == "mute":
+            l["muted"] = not l.get("muted")
+            l.pop("followed", None)
+        elif a["do"] == "off":                              # off-topic: remember the chapter, evolve learns from it
+            l.setdefault("off_topic", []).append(a.get("n"))
+        log(f"  reader: {a['do']} {l['name']}")
+    ACTIONS_F.write_text("[]", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- main loop hook
@@ -459,6 +639,7 @@ def tick(data, paper=(), notify=True, force=False, log=print):
         st = load()
         t = now()
         today = local(t).strftime("%Y-%m-%d")
+        apply_actions(st, log)
         PLACES.update(m.get("place") for m in data.get("markets", []) if m.get("place"))
         kept = []
         live = {m["cond"]: m for m in data.get("markets", [])}
@@ -479,6 +660,14 @@ def tick(data, paper=(), notify=True, force=False, log=print):
             if msg and send(msg, {"kind": "digest", "day": today}):
                 st["digest_day"] = today
                 save(st)
+        if st.get("evolve_day") != today and local(t).hour >= DIGEST_HOUR:
+            import evolve                                   # daily self-review: terms, queries, pickiness
+            try:
+                evolve.daily(st, log)
+            except Exception as ex:
+                log(f"  evolve failed: {ex}")
+            st["evolve_day"] = today
+            save(st)
         if not force and t - st["last_check"] < CHECK_EVERY:
             return
         st["last_check"] = t
@@ -515,6 +704,7 @@ def tick(data, paper=(), notify=True, force=False, log=print):
         new = []
         for k in open_ids:
             l = st["lines"][k]
+            ensure_labels(l, log)
             try:
                 ch = check_line(l, data, log)
             except Exception as ex:
@@ -527,11 +717,13 @@ def tick(data, paper=(), notify=True, force=False, log=print):
         # post: only chapters that matter now (impact >= POST_IMPACT or a price move), biggest first, within the
         # daily cap; the rest wait for the morning digest
         st["posts"] = [p for p in st["posts"] if t - p < 86400]
-        worth = [x for x in new if x[1].get("impact", 0) >= POST_IMPACT or x[1]["moves"]]
+        def gate(l):
+            return 3 if l.get("followed") else tune(l).get("post_impact", l.get("post_impact", POST_IMPACT))
+        worth = [x for x in new if not x[0].get("muted") and (x[1].get("impact", 0) >= gate(x[0]) or x[1]["moves"])]
         for l, ch in sorted(worth, key=lambda x: (-len(x[1]["moves"]), -x[1].get("impact", 0), -x[1].get("outlets", 1))):
             if len(st["posts"]) >= MAX_POSTS_DAY or not notify:
                 break
-            if send(chapter_msg(l, ch), {"kind": "chapter", "line": l["id"], "n": ch["n"]}):
+            if send(chapter_msg(l, ch), {"kind": "chapter", "line": l["id"], "n": ch["n"], "lang": lang(l)}):
                 ch["posted"] = True
                 st["posts"].append(t)
         save(st)
