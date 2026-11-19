@@ -69,8 +69,10 @@ def google_news(q, start, end):
             x = urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=25).read().decode("utf-8", "replace")
         except Exception as e:
             print("news failed:", q, e, flush=True)
+            _count(_gnews, "fail")
             a = b
             continue
+        _count(_gnews, "ok")
         for it in re.findall(r"<item>(.*?)</item>", x, re.S):
             try:
                 ts = int(parsedate_to_datetime(re.search(r"<pubDate>(.*?)</pubDate>", it).group(1)).timestamp())
@@ -92,6 +94,15 @@ def google_news(q, start, end):
 
 
 _gdelt = {"last": 0.0, "blocked_until": 0.0}
+_gnews = {}
+
+
+def _count(d, key):
+    """Per-day ok/fail counters for the health watchdog."""
+    today = time.strftime("%Y-%m-%d")
+    if d.get("day") != today:
+        d.update(day=today, ok=0, fail=0)
+    d[key] += 1
 
 
 def gdelt(q, start, end):
@@ -109,10 +120,12 @@ def gdelt(q, start, end):
         _gdelt["last"] = time.time()
         arts = json.load(urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=30)).get("articles", [])
     except Exception as e:
+        _count(_gdelt, "fail")
         if "429" in str(e):
             _gdelt["blocked_until"] = time.time() + 900
         print("gdelt failed:", q, e, flush=True)
         return []
+    _count(_gdelt, "ok")
     out = []
     for a in arts:
         ts = int(datetime.strptime(a["seendate"], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).timestamp())

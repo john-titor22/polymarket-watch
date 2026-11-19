@@ -130,6 +130,7 @@ def main():
     daily = "--daily" in sys.argv
     subprocess.run([sys.executable, str(ROOT / "review.py"), "--days", "2" if daily else "7"], check=False, cwd=ROOT)
     untold = load("untold.json", {}).get("events", [])
+    health = load("health.json", {})
     report = (OUT / f"report-{datetime.now():%Y-%m-%d}.md").read_text(encoding="utf-8")[:60000]
     st = load("storylines.json", {"lines": {}})
     evo = load("evolution.json", [])[-120:]
@@ -177,6 +178,9 @@ OPEN STORYLINES (ids, terms, queries, query stats [runs, headlines, fitting], te
 {json.dumps(lines, ensure_ascii=False)[:20000]}
 
 {hunt}
+FEED HEALTH (server watchdog: scanner, checks, news sources; fix search problems it shows if tuning can):
+{json.dumps({k: health.get(k) for k in ("ok", "problems", "info")}, ensure_ascii=False)}
+
 CURRENT tuning.json:
 {json.dumps(cur, ensure_ascii=False)}
 
@@ -234,5 +238,22 @@ Change only what the evidence supports. Keep what works."""
                        check=False)
 
 
+def tell_boss(text):
+    """When the review itself breaks, say so on Telegram (the boss's private chat)."""
+    f = OUT / "fail_note.txt"
+    f.write_text(text, encoding="utf-8")
+    subprocess.run(["scp", "-q", str(f), "homeserver:/tmp/fail_note.txt"], check=False)
+    subprocess.run(["ssh", "homeserver", f"sudo install -m 644 /tmp/fail_note.txt {REMOTE_DIR}fail_note.txt && "
+                    "sudo docker exec polymarket-watch python alerts.py --say /runtime/fail_note.txt"], check=False)
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        kind = "daily hunt" if "--daily" in sys.argv else "weekly review"
+        print("FAILED:", type(e).__name__, e)
+        if "--dry" not in sys.argv:
+            tell_boss(f"🩺 The {kind} on the PC failed: {html.escape(type(e).__name__ + ': ' + str(e)[:200])}. "
+                      "The feed keeps running with yesterday's tuning.")
+        raise

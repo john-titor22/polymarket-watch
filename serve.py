@@ -179,5 +179,7 @@ if __name__ == "__main__":
     threading.Thread(target=refresher, daemon=True).start()
     threading.Thread(target=pulser, daemon=True).start()
     alerts.start_feedback()                      # Telegram 👍/👎/✗ taps and replies -> runtime/feedback.json
+    import health
+    health.start()                               # watchdog: messages the boss if a part stops
     print(f"Polymarket Watch on http://{HOST}:{PORT}", flush=True)
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

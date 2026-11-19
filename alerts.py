@@ -87,7 +87,7 @@ _log_lock = threading.Lock()
 # The feed goes to a private channel once the bot is added to one as admin (it finds it by itself, see
 # _connect_channel); the boss's private chat keeps the review notes. Readers open "Story so far" and ask questions
 # in a private chat with the bot. Only the boss's taps steer the feed; readers' taps are logged as reader signal.
-OWNER_KINDS = {"review", "hunt"}
+OWNER_KINDS = {"review", "hunt", "health"}
 BUTTONS = {
     "chapter": {"en": [[("📖 Story so far", "more"), ("⭐ Follow", "follow")], [("🔕 Mute", "mute"), ("🚫 Off-topic", "off")]],
                 "fr": [[("📖 L'histoire", "more"), ("⭐ Suivre", "follow")], [("🔕 Couper", "mute"), ("🚫 Hors sujet", "off")]]},
