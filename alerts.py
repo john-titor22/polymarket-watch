@@ -263,8 +263,8 @@ def _private(msg, chat):
         meta = _sent_meta(int(arg[1:]), channel(cl)) if cl and arg[1:].isdigit() else None
         line = _line(meta)
         if line:
-            send(storylines.story_so_far(line, _load(RUNTIME / "live.json", {})),
-                 {"kind": "story", "line": line["id"], "lang": meta.get("lang", "en")}, chat=chat)
+            send(storylines.story_so_far(line, _load(RUNTIME / "live.json", {}), cl),
+                 {"kind": "story", "line": line["id"], "lang": cl}, chat=chat)
         else:
             send(HELLO[lg], chat=chat)
         return
@@ -277,7 +277,7 @@ def _private(msg, chat):
     _record({"msg": rt["message_id"] if rt else 0, "chat": chat, "comment": text[:1000],
              "by": "owner" if chat == owner() else "reader"})
     if line:
-        threading.Thread(target=lambda: send(storylines.answer(line, text, _load(RUNTIME / "live.json", {})),
+        threading.Thread(target=lambda: send(storylines.answer(line, text, _load(RUNTIME / "live.json", {}), meta.get("lang")),
                                              reply_to=msg["message_id"], chat=chat), daemon=True).start()
     elif rt:                  # a reply to a note or alert: logged for the review
         telegram("setMessageReaction", chat_id=chat, message_id=msg["message_id"],
@@ -304,7 +304,8 @@ def _feedback(u):
             telegram("answerCallbackQuery", callback_query_id=cq["id"])
             line = _line(meta)
             if line:
-                send(storylines.story_so_far(line, _load(RUNTIME / "live.json", {})), reply_to=mid, chat=chat)
+                send(storylines.story_so_far(line, _load(RUNTIME / "live.json", {}), chan_lang(chat) or lg),
+                     reply_to=mid, chat=chat)
             return
         if not boss:          # readers: counted as signal, never steer the feed or change the shared buttons
             say = "editor" if vote in ("follow", "mute") else "reader"

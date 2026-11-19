@@ -593,28 +593,33 @@ def chapter_msg(line, ch, lg=None):
     return msg
 
 
-def story_so_far(line, data=None):
-    lg = lang(line)
+def story_so_far(line, data=None, lg=None):
+    """The whole story in `lg` (the language of the channel the reader tapped from); other-language pieces
+    are translated."""
+    lg = lg or lang(line)
     pnow = {m["cond"]: m["prices"][0] for m in (data or {}).get("markets", [])}
+    chs = line["chapters"][-8:]
+    heads = [_short(c["headline"], 100) for c in chs]
+    name, state, b, *heads = _tx([line["name"], line.get("state") or "", bet(line)] + heads, lg)
     head = "L'histoire jusqu'ici" if lg == "fr" else "The story so far"
-    out = f"<b>{_esc(line['name'])} · {head}</b>\n"
-    if line.get("state"):
-        out += f"{_esc(line['state'])}\n"
+    out = f"<b>{_esc(name)} · {head}</b>\n"
+    if state:
+        out += f"{_esc(state)}\n"
     out += "\n"
-    for c in line["chapters"][-8:]:
-        link = f'<a href="{_esc(c["url"])}">{_esc(_short(c["headline"], 100))}</a>' if c.get("url") else _esc(_short(c["headline"], 100))
-        out += f"• {_d(c['ts'], lg)} · {link}\n"
+    for c, h in zip(chs, heads):
+        link = f'<a href="{_esc(c["url"])}">{_esc(h)}</a>' if c.get("url") else _esc(h)
+        out += f"• {_d(c['ts'], lg)} · {link} — {_esc(c.get('source') or '')}\n"
     p = pnow.get(line["markets"][0]["cond"]) or line.get("prices", {}).get(line["markets"][0]["cond"])
     hist = line.get("px_hist") or []
     if p is not None:
-        out += f"\n<b>{_odds(line, p, lg)}</b>"
+        out += "\n<b>" + _bet_pct(b, p, lg) + "</b>"
         if hist and abs(hist[0][1] - p) >= 0.005:
             out += (f" · {_pct(hist[0][1], lg)} le {_d(hist[0][0], lg)}" if lg == "fr"
                     else f" · {_pct(hist[0][1])} on {_d(hist[0][0])}")
-    return out
+    return out + "\n" + _market(line, lg)
 
 
-def answer(line, question, data=None):
+def answer(line, question, data=None, lg=None):
     """A reply to one of our posts: answer from what the storyline knows, in the language of the question."""
     facts = "\n".join(f"- {datetime.fromtimestamp(c['ts'], timezone.utc):%b %d}: {c['headline']} ({c['source']})"
                       for c in line["chapters"][-10:])
@@ -630,7 +635,7 @@ def answer(line, question, data=None):
         a = ""
     nums = re.findall(r"\d[\d,.]*", a)
     if not a or any(n.strip(".,") not in ctx for n in nums):
-        return story_so_far(line, data)
+        return story_so_far(line, data, lg)
     return f"{_esc(a)}"
 
 
