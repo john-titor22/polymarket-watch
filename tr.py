@@ -30,20 +30,23 @@ def _cache():
         return {}
 
 
-def _keep(src, out):
-    """Numbers and proper names of the source must all be in the translation."""
+def _keep(src, out, names=()):
+    """Numbers and the stories' real names (Netanyahu, Sánchez...) found in the source must survive."""
     nums = re.findall(r"\d+(?:[.,]\d+)?", src)
     if any(n.replace(",", ".") not in out.replace(",", ".") and n not in out for n in nums):
         return False
-    names = [w for w in re.findall(r"\b[A-Z][\w'’-]{3,}", src) if not re.match(
-        r"(The|This|That|With|After|Before|From|Will|What|When|Says|Said|Les|Une|Pour|Dans|Avec|Après|Avant|Selon)$", w)]
-    missing = [w for w in names if w.lower()[:5] not in out.lower()]
-    return len(missing) <= max(0, len(names) // 4)       # a country can become its adjective (France -> française)
+    low = out.lower()
+    return all(w.lower() in low for w in names if re.search(rf"{re.escape(w)}", src, re.I))
+
+
+GLOSSARY = ("Glossary: ceasefire = cessez-le-feu, PM / prime minister = Premier ministre, regime = régime, "
+            "poll = sondage, runoff = second tour, Knesset = Knesset, bloc = bloc. ")
 
 
 def _call(texts, to):
     p = (f"Translate each line into natural {LANG[to]} (news style, short). Keep names, numbers, dates and outlet "
-         "names exactly. Same order, same count.\n\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(texts, 1))
+         "names exactly; never change a place into another place. " + (GLOSSARY if to == "fr" else "") +
+         "Same order, same count.\n\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(texts, 1))
          + '\n\nAnswer JSON only: {"lines": ["...", ...]}')
     body = json.dumps({"model": MODEL, "stream": False, "format": {"type": "object", "properties": {
         "lines": {"type": "array", "items": {"type": "string"}}}, "required": ["lines"]},
@@ -55,8 +58,8 @@ def _call(texts, to):
     return [re.sub(r"^\d+\.\s*", "", str(x)).strip() for x in out]
 
 
-def translate(texts, to):
-    """texts in any language -> `to`. Lines already in `to` come back unchanged."""
+def translate(texts, to, names=()):
+    """texts in any language -> `to`. Lines already in `to` come back unchanged. `names` must survive."""
     texts = [t or "" for t in texts]
     with _lock:
         cache = _cache()
@@ -76,9 +79,16 @@ def translate(texts, to):
         except Exception as e:
             print("translate failed:", type(e).__name__, flush=True)
             out = []
+        if len(out) != len(part):            # the model merged or split lines: one at a time
+            out = []
+            for t in part:
+                try:
+                    out += (_call([t], to) or [""])[:1]
+                except Exception:
+                    out.append("")
         for j, t in enumerate(part):
-            f = out[j] if j < len(out) and len(out) == len(part) else ""
-            res[t] = f if f and _keep(t, f) else t
+            f = out[j] if j < len(out) else ""
+            res[t] = f if f and _keep(t, f, names) else t
             if res[t] != t:
                 cache[f"{to}|{t}"] = f
     if todo:

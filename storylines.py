@@ -544,9 +544,20 @@ def _outlets(ch, lg):
     return f"{first} and {n - 1} other outlet{'s' if n > 2 else ''}"
 
 
+def _names():
+    """The real names the stories are about: they must survive a translation."""
+    st = load()
+    out = set()
+    for l in st["lines"].values():
+        out |= {w for t in l.get("terms", []) for w in re.findall(r"[^\W\d_][\w'-]{3,}", t) if w[:1].isupper()}
+        for mk in l["markets"]:
+            out |= _subjects(mk["question"])
+    return sorted(w for w in out if len(w) >= 4 and w not in PLACES)
+
+
 def _tx(texts, lg):
     import tr
-    return tr.translate(texts, lg)
+    return tr.translate(texts, lg, _names())
 
 
 def chapter_msg(line, ch, lg=None):
