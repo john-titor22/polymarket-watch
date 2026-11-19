@@ -453,7 +453,15 @@ def bet(line):
     """What 'Yes' means, in a few words: 'Netanyahu stays PM'. Written once by the model, in the storyline's
     language; until then the market question."""
     b = line.get("bet") or line["markets"][0]["question"]
-    return plain_question(b) if re.match(r"(will|is|does|did|can)\s", b, re.I) else b.rstrip("?")
+    return b.strip().rstrip("?") + "?" if re.match(r"(will|is|does|did|can)\s", b, re.I) else b.rstrip("?")
+
+
+def _bet_pct(b, p, lg, bold=False):
+    """'Sánchez becomes PM: 12%' / 'Will the Iranian regime fall before 2027? 3%'."""
+    pct = f"<b>{_pct(p, lg)}</b>" if bold else _pct(p, lg)
+    b = b.strip()
+    sep = " " if b.endswith("?") else (" : " if lg == "fr" else ": ")
+    return _esc(b) + sep + pct
 
 
 def _subjects(q):
@@ -573,7 +581,7 @@ def chapter_msg(line, ch, lg=None):
     if ch.get("lead"):
         msg += f"<i>« {_esc(head)} »</i>\n" if lg == "fr" else f"<i>“{_esc(head)}”</i>\n"
     if ch.get("price") is not None:
-        msg += f"\n<b>{_esc(b)} : {_pct(ch['price'], lg)}</b>" if lg == "fr" else f"\n<b>{_esc(b)}: {_pct(ch['price'], lg)}</b>"
+        msg += "\n<b>" + _bet_pct(b, ch["price"], lg) + "</b>"
         prev = line["chapters"][-2] if len(line["chapters"]) > 1 else None
         if ch.get("prev_price") is not None and prev:
             was = _pct(ch["prev_price"], lg)
@@ -686,7 +694,7 @@ def digest_msg(st, data, lg="en"):
         out = f"\n{star}<b>{_esc(T(l['name']))}</b>\n"
         if r["p"] is not None:
             tr = _trend(r["p"], r["p24"], lg)
-            out += f"{_esc(T(bet(l)))} : <b>{_pct(r['p'], lg)}</b>" if lg == "fr" else f"{_esc(T(bet(l)))}: <b>{_pct(r['p'], lg)}</b>"
+            out += _bet_pct(T(bet(l)), r["p"], lg, bold=True)
             out += (f" · {tr}" if tr else "") + "\n"
         c = r["top"]
         text = (c.get("lead") if c else "") or l.get("state") or ""
