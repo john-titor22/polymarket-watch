@@ -452,7 +452,8 @@ def _short(h, n=90):
 def bet(line):
     """What 'Yes' means, in a few words: 'Netanyahu stays PM'. Written once by the model, in the storyline's
     language; until then the market question."""
-    return line.get("bet") or line["markets"][0]["question"].rstrip("?")
+    b = line.get("bet") or line["markets"][0]["question"]
+    return plain_question(b) if re.match(r"(will|is|does|did|can)\s", b, re.I) else b.rstrip("?")
 
 
 def _subjects(q):
@@ -641,8 +642,8 @@ def digest_msg(st, data):
     day = f"{local(t):%a} {local(t).day} {local(t):%b}"
     title = "Good morning" if local(t).hour < 12 else "Where things stand"
     n = len(active)
-    head = {0: "Nothing moved in the last 24 hours.", 1: "One story moved in the last 24 hours."}.get(
-        n, f"{n} stories moved in the last 24 hours.")
+    head = {0: "No news on the stories we follow in the last 24 hours.",
+            1: "One story had news in the last 24 hours."}.get(n, f"{n} stories had news in the last 24 hours.")
     intro = (f"<b>{title} · {day}</b>\n{head}\n<i>% = the chance bettors give it now · ▲▼ = change since yesterday. "
              f"Tap a headline to read it, or the market link to see the bet.</i>\n")
 
