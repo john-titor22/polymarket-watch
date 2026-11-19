@@ -81,9 +81,12 @@ def telegram(method, _timeout=20, **params):
         return None
 
 
-SENT_F, FEEDBACK_F = RUNTIME / "sent.json", RUNTIME / "feedback.json"
+SENT_F, FEEDBACK_F, CHANNEL_F = RUNTIME / "sent.json", RUNTIME / "feedback.json", RUNTIME / "channel.json"
 _log_lock = threading.Lock()
-# buttons per message kind; chapters get actions, the rest a simple useful / noise
+# The feed goes to a private channel once the bot is added to one as admin (it finds it by itself, see
+# _connect_channel); the boss's private chat keeps the review notes. Readers open "Story so far" and ask questions
+# in a private chat with the bot. Only the boss's taps steer the feed; readers' taps are logged as reader signal.
+OWNER_KINDS = {"review", "hunt"}
 BUTTONS = {
     "chapter": {"en": [[("📖 Story so far", "more"), ("⭐ Follow", "follow")], [("🔕 Mute", "mute"), ("🚫 Off-topic", "off")]],
                 "fr": [[("📖 L'histoire", "more"), ("⭐ Suivre", "follow")], [("🔕 Couper", "mute"), ("🚫 Hors sujet", "off")]]},
@@ -91,50 +94,88 @@ BUTTONS = {
 }
 TOGGLES = {"follow", "mute", "off", "up", "noise"}
 SAID = {"en": {"follow": "Following this story: you'll get more of it", "mute": "Muted: no more posts on this story",
-               "off": "Thanks, it will learn from this. Reply to the post to say why.", "up": "Thanks",
-               "noise": "Thanks, fewer like this"},
+               "off": "Thanks, it will learn from this", "up": "Thanks",
+               "noise": "Thanks, fewer like this", "reader": "Thanks, noted",
+               "editor": "Only the editor can follow or mute stories for the channel"},
         "fr": {"follow": "Histoire suivie : vous en aurez plus", "mute": "Coupé : plus de posts sur cette histoire",
-               "off": "Merci, il va en tenir compte. Répondez au post pour dire pourquoi.", "up": "Merci",
-               "noise": "Merci, moins de posts comme ça"}}
+               "off": "Merci, il va en tenir compte", "up": "Merci",
+               "noise": "Merci, moins de posts comme ça", "reader": "Merci, c'est noté",
+               "editor": "Seul l'éditeur peut suivre ou couper une histoire pour le canal"}}
+HELLO = {"en": "Hi! Tap <b>📖 Story so far</b> under any post in the channel and I'll tell you the whole story here. "
+               "Then reply to it with any question.",
+         "fr": "Bonjour ! Touchez <b>📖 L'histoire</b> sous un post du canal et je vous raconte toute l'histoire ici. "
+               "Répondez-y ensuite avec vos questions."}
+_bot_name = None
 
 
-def _keyboard(meta, chosen=()):
+def owner():
+    return str(_env("TELEGRAM_CHAT_ID") or "")
+
+
+def channel():
+    return str(_load(CHANNEL_F, {}).get("id") or "")
+
+
+def bot_name():
+    global _bot_name
+    if not _bot_name:
+        r = telegram("getMe")
+        _bot_name = (r or {}).get("result", {}).get("username")
+    return _bot_name
+
+
+def _keyboard(meta, chosen=(), chat=None):
     kind = "chapter" if (meta or {}).get("kind") == "chapter" else "other"
     lg = (meta or {}).get("lang", "en")
-    rows = [[{"text": ("✓ " if v in chosen else "") + label, "callback_data": v} for label, v in row]
-            for row in BUTTONS[kind][lg if lg in BUTTONS[kind] else "en"]]
+    rows = []
+    for row in BUTTONS[kind][lg if lg in BUTTONS[kind] else "en"]:
+        r = []
+        for label, v in row:
+            if v == "more" and chat and chat == channel() and meta.get("_mid") and bot_name():
+                # in the channel, the story opens in a private chat with the bot (deep link)
+                r.append({"text": label, "url": f"https://t.me/{bot_name()}?start=s{meta['_mid']}"})
+            else:
+                r.append({"text": ("✓ " if v in chosen else "") + label, "callback_data": v})
+        rows.append(r)
     return json.dumps({"inline_keyboard": rows})
 
 
-def send(text, meta=None, reply_to=None):
-    """Send to the boss's chat. With meta (kind, ids), the message gets buttons and is logged in sent.json, so
-    reviews read exactly what was sent and what the reader did with it."""
-    chat = _env("TELEGRAM_CHAT_ID")
+def send(text, meta=None, reply_to=None, chat=None):
+    """Feed posts go to the channel (when connected), review notes and anything without meta to the boss.
+    With meta (kind, ids), the message gets buttons and is logged in sent.json, so reviews read exactly what
+    was sent and what readers did with it."""
+    if not chat:
+        public = meta and meta.get("kind") not in OWNER_KINDS
+        chat = (channel() if public else "") or owner()
     if not chat:
         return False
+    chat = str(chat)
     if len(text) > 4000:
         text = text[:3990].rsplit("\n", 1)[0] + "\n…"
-    extra = {"reply_markup": _keyboard(meta)} if meta else {}
+    extra = {"reply_markup": _keyboard(meta, chat=None)} if meta else {}
     if reply_to:
         extra["reply_to_message_id"] = reply_to
     r = telegram("sendMessage", chat_id=chat, text=text, parse_mode="HTML", disable_web_page_preview="true", **extra)
     ok = bool(r and r.get("ok"))
     if ok and meta:
+        mid = r["result"]["message_id"]
+        if chat == channel() and meta.get("kind") == "chapter":   # now the deep link can name this post
+            telegram("editMessageReplyMarkup", chat_id=chat, message_id=mid,
+                     reply_markup=_keyboard({**meta, "_mid": mid}, chat=chat))
         with _log_lock:
             log = _load(SENT_F, [])
-            log.append({"id": r["result"]["message_id"], "ts": int(time.time()), "meta": meta, "text": text})
+            log.append({"id": mid, "chat": chat, "ts": int(time.time()), "meta": meta, "text": text})
             _save(SENT_F, log[-800:])
     return ok
 
 
 def poll_feedback():
-    """Long-poll Telegram for button taps and replies to our posts."""
-    chat = str(_env("TELEGRAM_CHAT_ID") or "")
-    if not chat or not _env("TELEGRAM_BOT_TOKEN"):
+    """Long-poll Telegram for button taps, replies, private chats with readers and the bot joining a channel."""
+    if not owner() or not _env("TELEGRAM_BOT_TOKEN"):
         return
     offset = None
     while True:
-        params = {"timeout": 50, "allowed_updates": json.dumps(["callback_query", "message"])}
+        params = {"timeout": 50, "allowed_updates": json.dumps(["callback_query", "message", "my_chat_member"])}
         if offset:
             params["offset"] = offset
         r = telegram("getUpdates", _timeout=60, **params)
@@ -144,13 +185,15 @@ def poll_feedback():
         for u in r["result"]:
             offset = u["update_id"] + 1
             try:
-                _feedback(u, chat)
+                _feedback(u)
             except Exception as e:
                 print("feedback failed:", type(e).__name__, e, flush=True)
 
 
-def _sent_meta(mid):
-    return next((s["meta"] for s in _load(SENT_F, []) if s["id"] == mid), None)
+def _sent_meta(mid, chat=None):
+    chat = str(chat or owner())
+    return next((s["meta"] for s in reversed(_load(SENT_F, []))
+                 if s["id"] == mid and str(s.get("chat") or owner()) == chat), None)
 
 
 def _line(meta):
@@ -158,48 +201,97 @@ def _line(meta):
     return storylines.load()["lines"].get((meta or {}).get("line")) if meta else None
 
 
-def _feedback(u, chat):
+def _connect_channel(m):
+    """The bot was made admin of a channel: remember it, make an invite link, tell the boss."""
+    ch, status = m["chat"], m["new_chat_member"]["status"]
+    if ch.get("type") != "channel" or str(m.get("from", {}).get("id")) != owner():
+        return
+    if status == "administrator":
+        _save(CHANNEL_F, {"id": ch["id"], "title": ch.get("title"), "ts": int(time.time())})
+        link = (telegram("exportChatInviteLink", chat_id=ch["id"]) or {}).get("result")
+        send(f"✅ Connected to <b>{_esc(ch.get('title'))}</b>. Stories, alerts and the morning digest now go there; "
+             f"weekly notes stay here.\nInvite link: {_esc(link or 'make one in the channel settings')}", chat=owner())
+    elif status in ("left", "kicked") and channel() == str(ch["id"]):
+        _save(CHANNEL_F, {})
+        send("Removed from the channel: posts come back here.", chat=owner())
+
+
+def _private(msg, chat):
+    """A reader (or the boss) in a private chat: /start s<post> opens that story, replies ask questions."""
+    import storylines
+    text = msg["text"].strip()
+    lg = "fr" if (msg.get("from", {}).get("language_code") or "").startswith("fr") else "en"
+    if text.startswith("/start"):
+        arg = text.split(maxsplit=1)[1] if " " in text else ""
+        meta = _sent_meta(int(arg[1:]), channel()) if arg[:1] == "s" and arg[1:].isdigit() else None
+        line = _line(meta)
+        if line:
+            send(storylines.story_so_far(line, _load(RUNTIME / "live.json", {})),
+                 {"kind": "story", "line": line["id"], "lang": meta.get("lang", "en")}, chat=chat)
+        else:
+            send(HELLO[lg], chat=chat)
+        return
+    rt = msg.get("reply_to_message")
+    meta = _sent_meta(rt["message_id"], chat) if rt else None
+    if not rt:                # no reply: the last story opened in this chat
+        meta = next((s["meta"] for s in reversed(_load(SENT_F, [])) if str(s.get("chat")) == chat
+                     and s["meta"].get("line")), None)
+    line = _line(meta)
+    _record({"msg": rt["message_id"] if rt else 0, "chat": chat, "comment": text[:1000],
+             "by": "owner" if chat == owner() else "reader"})
+    if line:
+        threading.Thread(target=lambda: send(storylines.answer(line, text, _load(RUNTIME / "live.json", {})),
+                                             reply_to=msg["message_id"], chat=chat), daemon=True).start()
+    elif rt:                  # a reply to a note or alert: logged for the review
+        telegram("setMessageReaction", chat_id=chat, message_id=msg["message_id"],
+                 reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
+    else:
+        send(HELLO[lg], chat=chat)
+
+
+def _feedback(u):
     import storylines
     cq, msg = u.get("callback_query"), u.get("message")
-    if cq and str(cq["message"]["chat"]["id"]) == chat:
+    if u.get("my_chat_member"):
+        return _connect_channel(u["my_chat_member"])
+    if cq:
+        chat = str(cq["message"]["chat"]["id"])
+        if chat not in (owner(), channel()) and cq["message"]["chat"].get("type") != "private":
+            return
         mid, vote = cq["message"]["message_id"], cq.get("data")
-        meta = _sent_meta(mid) or {}
+        meta = _sent_meta(mid, chat) or {}
         lg = meta.get("lang", "en")
-        _record({"msg": mid, "vote": vote})
+        boss = str(cq.get("from", {}).get("id")) == owner()
+        _record({"msg": mid, "chat": chat, "vote": vote, "by": "owner" if boss else "reader"})
         if vote == "more":
             telegram("answerCallbackQuery", callback_query_id=cq["id"])
             line = _line(meta)
             if line:
-                send(storylines.story_so_far(line, _load(RUNTIME / "live.json", {})), reply_to=mid)
+                send(storylines.story_so_far(line, _load(RUNTIME / "live.json", {})), reply_to=mid, chat=chat)
+            return
+        if not boss:          # readers: counted as signal, never steer the feed or change the shared buttons
+            say = "editor" if vote in ("follow", "mute") else "reader"
+            telegram("answerCallbackQuery", callback_query_id=cq["id"], text=SAID.get(lg, SAID["en"])[say])
             return
         if meta.get("line") and vote in ("follow", "mute", "off"):
             storylines.queue_action({"line": meta["line"], "do": vote, "n": meta.get("n")})
         telegram("answerCallbackQuery", callback_query_id=cq["id"], text=SAID.get(lg, SAID["en"]).get(vote, "OK"))
-        taps = Counter(f.get("vote") for f in _load(FEEDBACK_F, []) if f.get("msg") == mid)
+        taps = Counter(f.get("vote") for f in _load(FEEDBACK_F, [])
+                       if f.get("msg") == mid and str(f.get("chat") or owner()) == chat and f.get("by", "owner") == "owner")
         chosen = {v for v, n in taps.items() if n % 2 and v in TOGGLES}      # a second tap undoes
-        telegram("editMessageReplyMarkup", chat_id=chat, message_id=mid, reply_markup=_keyboard(meta, chosen))
-    elif msg and str(msg["chat"]["id"]) == chat and msg.get("text"):
-        rt = msg.get("reply_to_message")
-        if not rt:
-            return
-        mid = rt["message_id"]
-        _record({"msg": mid, "comment": msg["text"][:1000]})
-        line = _line(_sent_meta(mid))
-        if line:                                            # answer from what the storyline knows
-            threading.Thread(target=lambda: send(storylines.answer(line, msg["text"], _load(RUNTIME / "live.json", {})),
-                                                 reply_to=msg["message_id"]), daemon=True).start()
-        else:
-            telegram("setMessageReaction", chat_id=chat, message_id=msg["message_id"],
-                     reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
+        telegram("editMessageReplyMarkup", chat_id=chat, message_id=mid,
+                 reply_markup=_keyboard({**meta, "_mid": mid}, chosen, chat=chat))
+    elif msg and msg.get("text") and msg["chat"].get("type") == "private":
+        _private(msg, str(msg["chat"]["id"]))
 
 
 def _record(fb):
     with _log_lock:
-        meta = _sent_meta(fb["msg"])
+        meta = _sent_meta(fb["msg"], fb.get("chat"))
         log = _load(FEEDBACK_F, [])
         log.append({"ts": int(time.time()), **fb, "meta": meta})
         _save(FEEDBACK_F, log[-2000:])
-    print("FEEDBACK", fb.get("vote") or "comment", meta, flush=True)
+    print("FEEDBACK", fb.get("by", ""), fb.get("vote") or "comment", meta, flush=True)
 
 
 def start_feedback():

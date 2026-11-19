@@ -77,7 +77,7 @@ def main():
     st = load("storylines.json", {"lines": {}})
     votes = defaultdict(list)
     for f in fb:
-        votes[f["msg"]].append(f)
+        votes[(str(f.get("chat") or ""), f["msg"])].append(f)
 
     rep = [f"# Telegram review · {datetime.now():%Y-%m-%d} · last {days} day(s)\n"]
     kinds = Counter(s["meta"].get("kind") for s in sent)
@@ -87,12 +87,12 @@ def main():
 
     rep.append("## Messages sent\n")
     for s in sent:
-        vs = votes.get(s["id"], [])
-        tag = " ".join(f"[{v['vote']}]" for v in vs if v.get("vote")) or "[no vote]"
+        vs = votes.get((str(s.get("chat") or ""), s["id"]), []) + (votes.get(("", s["id"]), []) if not s.get("chat") else [])
+        tag = " ".join(f"[{'reader ' if v.get('by') == 'reader' else ''}{v['vote']}]" for v in vs if v.get("vote")) or "[no vote]"
         rep.append(f"### {when(s['ts'])} · {s['meta'].get('kind')} {tag}\n```\n{plain(s['text'])}\n```")
         for v in vs:
             if v.get("comment"):
-                rep.append(f"> Boss: {v['comment']}")
+                rep.append(f"> {'Reader' if v.get('by') == 'reader' else 'Boss'}: {v['comment']}")
         rep.append("")
 
     rep.append("## Storyline audit\n")

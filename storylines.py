@@ -623,7 +623,11 @@ def digest_msg(st, data):
         f = RUNTIME / "hunt_note.txt"
         mt = int(f.stat().st_mtime)
         if now() - mt < 20 * 3600 and st.get("hunt_note_ts") != mt and f.read_text(encoding="utf-8").strip():
-            out += "\n\n" + f.read_text(encoding="utf-8").strip()
+            import alerts
+            if alerts.channel():       # readers don't need the editor's notes: those go to the boss alone
+                alerts.send(f.read_text(encoding="utf-8").strip(), {"kind": "hunt"})
+            else:
+                out += "\n\n" + f.read_text(encoding="utf-8").strip()
             st["hunt_note_ts"] = mt
     except Exception:
         pass

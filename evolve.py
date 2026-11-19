@@ -61,7 +61,7 @@ def known(line, n):
 
 def daily(st, log=print):
     t = sl.now()
-    fb = [f for f in _load(FEEDBACK_F, []) if t - f["ts"] < 7 * 86400 and (f.get("meta") or {}).get("line")]
+    fb = [f for f in _load(FEEDBACK_F, []) if t - f["ts"] < 7 * 86400 and (f.get("meta") or {}).get("line") and f.get("by", "owner") == "owner"]
     changes = []
 
     def change(line, what, why):
