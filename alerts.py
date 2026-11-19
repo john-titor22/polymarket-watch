@@ -68,25 +68,96 @@ def _save(f, obj):
 
 
 # ---------------------------------------------------------------- telegram
-def telegram(method, **params):
+def telegram(method, _timeout=20, **params):
     tok = _env("TELEGRAM_BOT_TOKEN")
     if not tok:
         return None
     req = urllib.request.Request(f"https://api.telegram.org/bot{tok}/{method}",
                                  data=urllib.parse.urlencode(params).encode())
     try:
-        return json.load(urllib.request.urlopen(req, timeout=20))
+        return json.load(urllib.request.urlopen(req, timeout=_timeout))
     except Exception as e:                       # never print the URL: it holds the token
         print("telegram", method, "failed:", type(e).__name__, flush=True)
         return None
 
 
-def send(text):
+SENT_F, FEEDBACK_F = RUNTIME / "sent.json", RUNTIME / "feedback.json"
+VOTES = [("👍 useful", "up"), ("👎 noise", "noise"), ("✗ wrong", "wrong")]
+_log_lock = threading.Lock()
+
+
+def _keyboard(chosen=None):
+    return json.dumps({"inline_keyboard": [[{"text": ("✓ " if v == chosen else "") + label, "callback_data": v}
+                                             for label, v in VOTES]]})
+
+
+def send(text, meta=None):
+    """Send to the boss's chat. With meta (kind, ids), the message gets 👍/👎/✗ buttons and is logged in sent.json
+    so reviews can read exactly what was sent and how it was voted."""
     chat = _env("TELEGRAM_CHAT_ID")
     if not chat:
         return False
-    r = telegram("sendMessage", chat_id=chat, text=text, parse_mode="HTML", disable_web_page_preview="true")
-    return bool(r and r.get("ok"))
+    if len(text) > 4000:
+        text = text[:3990].rsplit("\n", 1)[0] + "\n…"
+    extra = {"reply_markup": _keyboard()} if meta else {}
+    r = telegram("sendMessage", chat_id=chat, text=text, parse_mode="HTML", disable_web_page_preview="true", **extra)
+    ok = bool(r and r.get("ok"))
+    if ok and meta:
+        with _log_lock:
+            log = _load(SENT_F, [])
+            log.append({"id": r["result"]["message_id"], "ts": int(time.time()), "meta": meta, "text": text})
+            _save(SENT_F, log[-800:])
+    return ok
+
+
+def poll_feedback():
+    """Long-poll Telegram for button taps and text replies to our messages; store them in feedback.json.
+    A reply (swipe a message, type why) is the most useful feedback: it goes into the review as-is."""
+    chat = str(_env("TELEGRAM_CHAT_ID") or "")
+    if not chat or not _env("TELEGRAM_BOT_TOKEN"):
+        return
+    offset = None
+    while True:
+        params = {"timeout": 50, "allowed_updates": json.dumps(["callback_query", "message"])}
+        if offset:
+            params["offset"] = offset
+        r = telegram("getUpdates", _timeout=60, **params)
+        if not r or not r.get("ok"):
+            time.sleep(30)
+            continue
+        for u in r["result"]:
+            offset = u["update_id"] + 1
+            try:
+                _feedback(u, chat)
+            except Exception as e:
+                print("feedback failed:", type(e).__name__, e, flush=True)
+
+
+def _feedback(u, chat):
+    cq, msg = u.get("callback_query"), u.get("message")
+    if cq and str(cq["message"]["chat"]["id"]) == chat:
+        mid, vote = cq["message"]["message_id"], cq.get("data")
+        _record({"msg": mid, "vote": vote})
+        telegram("answerCallbackQuery", callback_query_id=cq["id"], text={"up": "Noted: useful", "noise": "Noted: noise",
+                 "wrong": "Noted: wrong. Reply to the message to say what is wrong."}.get(vote, "Noted"))
+        telegram("editMessageReplyMarkup", chat_id=chat, message_id=mid, reply_markup=_keyboard(vote))
+    elif msg and str(msg["chat"]["id"]) == chat and msg.get("text") and msg.get("reply_to_message"):
+        _record({"msg": msg["reply_to_message"]["message_id"], "comment": msg["text"][:1000]})
+        telegram("setMessageReaction", chat_id=chat, message_id=msg["message_id"],
+                 reaction=json.dumps([{"type": "emoji", "emoji": "👀"}]))
+
+
+def _record(fb):
+    with _log_lock:
+        sent = {s["id"]: s["meta"] for s in _load(SENT_F, [])}
+        log = _load(FEEDBACK_F, [])
+        log.append({"ts": int(time.time()), **fb, "meta": sent.get(fb["msg"])})
+        _save(FEEDBACK_F, log[-2000:])
+    print("FEEDBACK", fb.get("vote") or "comment", sent.get(fb["msg"]), flush=True)
+
+
+def start_feedback():
+    threading.Thread(target=poll_feedback, daemon=True, name="tg-feedback").start()
 
 
 def _esc(s):
@@ -255,36 +326,57 @@ def paper_stats(paper):
 
 
 # ---------------------------------------------------------------- messages
+FP_WHY = {"fresh": "brand-new wallet", "conviction": "big bet", "single_theme": "bets only on this theme",
+          "long_shot": "long-shot price", "split_buys": "split into several buys", "warm_up": "warm-up bets on the theme first"}
+
+
+def _cents(p):
+    return f"{p * 100:.1f}¢"
+
+
 def wallet_msg(m, w):
     who = w["name"] or w["pseudonym"] or w["wallet"][:10]
-    age = f"{w['age_days']:.1f} d old" if w["age_days"] is not None else "age ?"
-    why = "".join(f"\n  + {b['pts']}: {_esc(b['why'])}" for b in w.get("boost", []))
-    return (f"🚨 <b>Polymarket alert · score {w['adj']}</b>\n"
+    age = f"{w['age_days']:.1f} days old" if w["age_days"] is not None else "age unknown"
+    now_px = price_of(m, w["outcome"])
+    why = " · ".join(f"{FP_WHY.get(k, k)} +{v}" for k, v in sorted(w["fp_parts"].items(), key=lambda x: -x[1]) if v)
+    boost = "".join(f"\n+{b['pts']} {_esc(b['why'])}" for b in w.get("boost", []))
+    return (f"🚨 <b>Insider-pattern alert</b> · score <b>{w['adj']}</b>/100\n"
             f"<b>{_esc(m['question'])}</b>\n"
-            f"Wallet <b>{_esc(who)}</b> ({age}, {w['markets']} markets)\n"
-            f"Bought <b>{_esc(w['outcome'])}</b>: ${w['spent']:,.0f} at {w['avg_price'] * 100:.1f}¢ "
-            f"in {w['buys']} buy(s) → ${w['payout_if_right']:,.0f} if right\n"
-            f"Fingerprint {w['fingerprint']} {json.dumps(w['fp_parts'])}{why}\n"
-            f"{SITE}{m['event_slug']}\nhttps://polymarket.com/profile/{w['wallet']}")
+            f"{_esc(w['outcome'])} now {_cents(now_px) if now_px is not None else '?'}"
+            + (f" · resolves {m['end']}" if m.get("end") else "") + "\n\n" +
+            f"Wallet <b>{_esc(who)}</b>, {age}, {w['markets']} market(s) traded\n"
+            f"Bought <b>{_esc(w['outcome'])}</b>: ${w['spent']:,.0f} at {_cents(w['avg_price'])} "
+            f"({w['buys']} buy{'s' if w['buys'] > 1 else ''}) → pays ${w['payout_if_right']:,.0f} if right\n"
+            f"<i>Why flagged: {_esc(why)}</i>{boost}\n\n"
+            f'<a href="{SITE}{m["event_slug"]}">Market</a> · '
+            f'<a href="https://polymarket.com/profile/{w["wallet"]}">Wallet</a> · brief follows in ~2 min')
 
 
 def surge_msg(s):
     m = s["m"]
     names = ", ".join(_esc(w["name"] or w["pseudonym"] or w["wallet"][:8]) for w in s["wallets"][:6])
-    return (f"🌊 <b>Fresh-money surge · {len(s['wallets'])} new wallets</b>\n"
+    more = f" +{len(s['wallets']) - 6} more" if len(s["wallets"]) > 6 else ""
+    return (f"🌊 <b>Fresh-money surge</b> · {len(s['wallets'])} new wallets\n"
             f"<b>{_esc(m['question'])}</b>\n"
-            f"${s['usd']:,} on <b>{_esc(s['outcome'])}</b> (now {(price_of(m, s['outcome']) or 0) * 100:.1f}¢) "
-            f"from wallets under {FRESH_DAYS} days old, last 48h\n{names}\n{SITE}{m['event_slug']}")
+            f"${s['usd']:,} on <b>{_esc(s['outcome'])}</b> in 48 h, from wallets under {FRESH_DAYS} days old "
+            f"(now {_cents(price_of(m, s['outcome']) or 0)})\n"
+            f"<i>{names}{more}</i>\n\n"
+            f'<a href="{SITE}{m["event_slug"]}">Market</a> · brief follows in ~2 min')
 
 
 # ---------------------------------------------------------------- briefs after alerts
+VERDICT_ICON = {"money without news": "🟥", "money ahead of news": "🟥", "mixed": "🟧", "open": "🟨",
+                "money followed news": "🟩", "unclear": "⬜"}
+
+
 def brief_msg(rep, url):
     v = rep["verdict"]
     lines = "".join(f"\n• <b>{_esc(b['when'])}</b> {_esc(b['text'][:220])}" for b in rep["moments"][-6:])
-    if rep["summary"].strip() == v["why"].strip():
-        rep = {**rep, "summary": ""}
-    return (f"📰 <b>{_esc(rep['title'])}</b>\n{_esc(rep['summary'])}\n\n<i>{_esc(v['label'])}</i>: {_esc(v['why'])}\n"
-            f"{lines}\n\n{url}")
+    summary = "" if rep["summary"].strip() == v["why"].strip() else f"{_esc(rep['summary'])}\n"
+    return (f"📰 <b>{_esc(rep['title'])}</b>\n{summary}\n"
+            f"{VERDICT_ICON.get(v['label'], '⬜')} <b>{_esc(v['label'].capitalize())}</b>: {_esc(v['why'])}\n"
+            f"\n<b>Key moments</b> <i>(UTC)</i>{lines}\n\n"
+            f'<a href="{url}">Full story</a> (tailnet)')
 
 
 def make_brief(m, outcome, wallets, notify=True):
@@ -295,7 +387,7 @@ def make_brief(m, outcome, wallets, notify=True):
     name = f"{m['cond'][:12]}-{int(time.time())}"
     story.save(name, st, rep)
     url = f"{STORY_BASE}/stories/{name}.html"
-    sent = send(brief_msg(rep, url)) if notify else False
+    sent = send(brief_msg(rep, url), {"kind": "brief", "cond": m["cond"], "story": name}) if notify else False
     print(f"BRIEF {m['question'][:60]} -> {url} telegram={sent}", flush=True)
     return url
 
@@ -353,7 +445,7 @@ def process(data, notify=True):
         for w in ws:
             b[2][w["wallet"]] = w
         px = price_of(m, outcome)
-        sent = send(text) if notify else False
+        sent = send(text, {"kind": kind, "cond": m["cond"], **{k: v for k, v in info.items() if k != "_wallets"}}) if notify else False
         paper.append({"id": f"{kind}-{m['cond'][:10]}-{now}", "type": kind, "ts": now, "cond": m["cond"],
                       "question": m["question"], "event_slug": m["event_slug"], "place": m["place"], "outcome": outcome,
                       "price": px, "checks": {}, "telegram": sent, **info})

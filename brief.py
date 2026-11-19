@@ -17,6 +17,8 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+import newsq
+
 ROOT = Path(__file__).parent
 OLLAMA = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
 MODEL = os.environ.get("STORY_LOCAL_MODEL", "qwen2.5:7b-instruct")
@@ -45,6 +47,24 @@ def _price_at(story, ts):
             break
         p = v
     return p
+
+
+def _fit(story):
+    terms = {w.lower() for k in story.get("keywords", []) for w in k.split() if len(w) >= 4 and w[0].isupper()}
+    place = {w.lower() for w in (story.get("keywords") or [""])[0].split()[:1]}     # the country: weakest match
+
+    def fit(e):
+        t = e["text"].lower()
+        return sum(1 if w in place else 3 for w in terms if w in t)
+    fit.specific = bool(terms - place)
+    return fit
+
+
+def relevant_news(story):
+    """News that names the market's subject. The country alone is not enough: a Gaza roundup that mentions France
+    is not Melenchon news."""
+    fit = _fit(story)
+    return [e for e in story["events"] if e["kind"] == "news" and (not fit.specific or fit(e) >= 3)]
 
 
 # ---------------------------------------------------------------- picking the moments
@@ -113,8 +133,10 @@ def beats(story):
         out.append({"ts": an["ts"], "kind": "anchor", "draft": draft + ".", "events": ids, "prio": 0})
 
     # news: the busiest day before the first flagged buy (background), the last news day before the key moment,
-    # and the reaction after it
-    news = [e for e in ev if e["kind"] == "news"]
+    # and the reaction after it. Only headlines naming the market's subject count (the country alone is not enough:
+    # a Gaza roundup that mentions France is not Melenchon news); the count shown is of those headlines only.
+    fit = _fit(story)
+    news = relevant_news(story)
     by_day = defaultdict(list)
     for e in news:
         by_day[utc(e["ts"]).date()].append(e)
@@ -122,8 +144,9 @@ def beats(story):
     picks = []
     if first_money:
         before = [d for d in by_day if utc(by_day[d][0]["ts"]) < utc(first_money)]
-        if before:
-            picks.append((max(before, key=lambda d: len(by_day[d])), "background"))
+        if before:                                        # live: the news right before the bet (what the verdict
+            pick = max(before) if not t_key else max(before, key=lambda d: len(by_day[d]))   # counts); backtest: busiest
+            picks.append((pick, "background"))
     if not t_key and by_day:                              # live market: the latest news so far
         last = max(by_day)
         if not picks or last != picks[0][0]:
@@ -137,13 +160,8 @@ def beats(story):
         if after:
             picks.append((max(after, key=lambda d: len(by_day[d])), "reaction"))
     for d, why in picks:
-        items = by_day[d]
-        terms = {w.lower() for k in story.get("keywords", []) for w in k.split() if len(w) >= 4 and w[0].isupper()}
-        place = {w.lower() for w in (story.get("keywords") or [""])[0].split()[:1]}     # the country: weakest match
-        def fit(e):
-            t = e["text"].lower()
-            return sum(1 if w in place else 3 for w in terms if w in t)
-        items = sorted(items, key=lambda e: -fit(e))
+        items = [e for e in by_day[d] if why != "background" or e["ts"] < first_money]   # background = before the bet
+        items = sorted(items, key=lambda e: (-fit(e), newsq.soft(e["text"]), newsq.tier(e.get("source"))))
         top = items[0]
         more = f" (+{len(items) - 1} more that day)" if len(items) > 1 else ""
         draft = f"{top.get('source') or 'News'}: \"{top['text']}\"{more}"
@@ -161,7 +179,8 @@ def beats(story):
 
     out.sort(key=lambda b: b["prio"])
     out = out[:MAX_BEATS]
-    out.sort(key=lambda b: b["ts"])
+    order = {"news": 0, "chain": 1, "money": 2, "anchor": 3, "price": 4}
+    out.sort(key=lambda b: (b["ts"], order.get(b["kind"], 5)))   # same minute: wallet appears, then buys
     for b in out:
         day_only = b["kind"] == "news"
         b["when"] = utc(b["ts"]).strftime("%b %d" if day_only else "%b %d %H:%M")
@@ -176,7 +195,7 @@ def verdict(story):
         return {"label": "unclear", "why": "No flagged wallet bought in this window."}
     if not anchors:                                        # live: the event hasn't happened (yet)
         first = money[0]["ts"]
-        news24 = [e for e in ev if e["kind"] == "news" and first - 86400 <= e["ts"] <= first]
+        news24 = [e for e in relevant_news(story) if first - 86400 <= e["ts"] <= first]
         usd = sum(e["usd"] for e in money)
         if not news24:
             return {"label": "money without news", "why": f"${usd:,.0f} of flagged buys, and no headline on this topic in "
@@ -238,6 +257,27 @@ def subject_words(draft):
     return [w.strip(".") for w in words if w.strip(".") not in COMMON]
 
 
+CAUSAL = re.compile(r"\b(after|following|in response to|on the back of|amid|spawns?|sparks?|triggers?|prompts?)\b", re.I)
+
+
+def order_error(text, bs):
+    """The writer may not say the money followed news when no news moment comes before the first flagged buy."""
+    fb = _first_buy(bs)
+    if fb is None or not CAUSAL.search(text):
+        return False
+    if not any(b["kind"] == "news" and b["ts"] < fb for b in bs):
+        return True
+    said = newsq.stems(text)                                # cites a later article as the cause ("anti-elite")
+    common = set.intersection(*[newsq.stems(b["draft"]) for b in bs if b["kind"] == "news"]) \
+        if sum(b["kind"] == "news" for b in bs) > 1 else set()
+    for b in bs:
+        if b["kind"] == "news" and b["ts"] >= fb:
+            own = newsq.stems(b["draft"].split(":", 1)[-1]) - common
+            if len(own & said) >= 2:
+                return True
+    return False
+
+
 # ---------------------------------------------------------------- writers
 def _rules():
     try:
@@ -246,8 +286,15 @@ def _rules():
         return ""
 
 
+def _first_buy(bs):
+    return min((b["ts"] for b in bs if b["kind"] == "money"), default=None)
+
+
 def prompt(story, bs, v):
-    lines = "\n".join(f"- [{b['when']}] {b['draft']}" for b in bs)
+    fb = _first_buy(bs)
+    tag = lambda b: "" if fb is None or b["kind"] != "news" else (" (BEFORE the first flagged buy)" if b["ts"] < fb
+                                                                  else " (AFTER the first flagged buy)")
+    lines = "\n".join(f"- [{b['when']}]{tag(b)} {b['draft']}" for b in bs)
     return (f"{_rules()}\n\nMARKET: {story['question']}\nVERDICT: {v['label']}: {v['why']}\n\nKEY MOMENTS:\n{lines}\n\n"
             "Write a headline (max 10 words) and a summary of exactly 2 short sentences: what happened, and what the "
             "flagged money did relative to the news. Use only the facts above.\n"
@@ -292,6 +339,8 @@ def write(story, writer="local", log=print):
             every = _ok_set(" ".join(b["draft"] for b in bs) + " " + v["why"] + " " + story["question"])
             t, sm = str(out.get("title") or "").strip(), str(out.get("summary") or "").strip()
             bad = bad_numbers(t + " " + sm, every)
+            if order_error(t + " " + sm, bs):
+                bad.append("says the buying followed news that came later")
             if t and sm and not bad and len(t) <= 90:
                 title, summary, check = t, sm, "ok"
             else:

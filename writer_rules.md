@@ -9,3 +9,7 @@
 - Name wallets by the name given (e.g. Burdensome-Mix) or the short address (0x5fe10daa).
 - "Crowd money" is everyone's buying, not the flagged wallets. Keep the two apart.
 - Do not accuse anyone. Describe what the data shows.
+- Moments are tagged BEFORE / AFTER the first flagged buy. Never write that the buying came "after" or "following"
+  news tagged AFTER. If no news comes before the first buy, say the money came first. (Review 2026-11-19: the
+  Mélenchon brief said "After anti-elite coverage, a new wallet bet $862", but that article was published the day
+  after the bet.)

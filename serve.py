@@ -178,5 +178,6 @@ if __name__ == "__main__":
     STATE["live"] = load_live()
     threading.Thread(target=refresher, daemon=True).start()
     threading.Thread(target=pulser, daemon=True).start()
+    alerts.start_feedback()                      # Telegram 👍/👎/✗ taps and replies -> runtime/feedback.json
     print(f"Polymarket Watch on http://{HOST}:{PORT}", flush=True)
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

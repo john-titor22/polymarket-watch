@@ -12,3 +12,4 @@ data/paper.json
 data/funder_cache.json
 data/stories/*.embed.html
 ollama/
+data/review/
