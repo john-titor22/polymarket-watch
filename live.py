@@ -51,6 +51,7 @@ def universe():
                 "outcomes": outs, "prices": prices, "end": (m.get("endDate") or "")[:10],
                 "volume24": round(float(m.get("volume24hr") or 0)), "event_volume24": round(float(e.get("volume24hr") or 0)),
                 "liquidity": round(float(m.get("liquidityNum") or m.get("liquidity") or 0)),
+                "change24": float(m["oneDayPriceChange"]) if m.get("oneDayPriceChange") is not None else None,
                 **(loc or {"place": None, "lat": None, "lon": None}),
             }
     return markets

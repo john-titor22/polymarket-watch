@@ -296,8 +296,13 @@ def check_line(line, data, log=print):
         g = newsq.cluster(h, pool, drop)
         taken.append(g)
         best = newsq.best_source(g)
-        cands.append({**best, "outlets": len(g), "sources": [x["source"] for x in sorted(
-            g, key=lambda x: newsq.tier(x["source"]))][:4]})
+        ranked = sorted(g, key=lambda x: newsq.tier(x["source"]))
+        links, seen_src = [], set()
+        for x in ranked:
+            if x.get("url") and x["source"] not in seen_src:
+                seen_src.add(x["source"])
+                links.append({"s": x["source"], "u": x["url"]})
+        cands.append({**best, "outlets": len(g), "sources": [x["source"] for x in ranked][:4], "links": links[:8]})
     line["seen"] = (line["seen"] + sorted(uniq))[-600:]
     line["checked"] = t_end
     cands = sorted(cands, key=lambda h: (-min(h["outlets"], 4), -fit(h["title"], line),
@@ -384,7 +389,7 @@ def check_line(line, data, log=print):
     lean = out.get("lean") if out.get("lean") in ("yes", "no") else "unclear"
     prev_px = next((c.get("price") for c in reversed(line["chapters"]) if c.get("price") is not None), None)
     ch = {"ts": h["ts"], "headline": h["title"], "source": h["source"], "url": h["url"], "connects": why,
-          "outlets": h["outlets"], "sources": h["sources"], "impact": impact, "lean": lean, "state": state,
+          "outlets": h["outlets"], "sources": h["sources"], "links": h.get("links", []), "impact": impact, "lean": lean, "state": state,
           "lead": lead, "lang": lang(line),
           "price": px, "prev_price": prev_px, "moves": moves, "found": t_end, "posted": False,
           "n": len(line["chapters"]) + 1}
@@ -493,6 +498,40 @@ def _odds(line, p, lg):
     return f"{_esc(bet(line))} : {_pct(p, lg)}" if lg == "fr" else f"{_esc(bet(line))}: {_pct(p, lg)}"
 
 
+def market_url(line):
+    return f"https://polymarket.com/event/{line['id']}"
+
+
+def _market(line, lg):
+    return f'📊 <a href="{_esc(market_url(line))}">{"Voir le marché sur Polymarket" if lg == "fr" else "See the market on Polymarket"}</a>'
+
+
+def _links(ch):
+    """Every outlet that carried the chapter: [(source, url)], best source first."""
+    out = [(x["s"], x["u"]) for x in ch.get("links") or []]
+    if ch.get("url") and ch["url"] not in {u for _, u in out}:
+        out.insert(0, (ch["source"], ch["url"]))
+    return out
+
+
+def _sources_line(ch, lg, skip_first=False):
+    ls = _links(ch)[1 if skip_first else 0:]
+    if not ls:
+        return ""
+    return ("Sources : " if lg == "fr" else "Sources: ") + " · ".join(
+        f'<a href="{_esc(u)}">{_esc(src)}</a>' for src, u in ls[:8])
+
+
+def _trend(p, p24, lg):
+    """'▲ +3 pts in 24 h' / 'no change in 24 h'."""
+    if p is None or p24 is None:
+        return ""
+    d = (p - p24) * 100
+    if abs(d) < 0.5:
+        return "inchangé en 24 h" if lg == "fr" else "no change in 24 h"
+    return ("▲ " if d > 0 else "▼ ") + _pts(p24, p, lg) + (" en 24 h" if lg == "fr" else " in 24 h")
+
+
 def _outlets(ch, lg):
     srcs = ch.get("sources") or [ch["source"]]
     n = ch.get("outlets") or 1
@@ -525,7 +564,8 @@ def chapter_msg(line, ch):
             msg += (f" · {was} le {_d(prev['found'], lg)}" if lg == "fr" else f" · was {was} on {_d(prev['found'])}") \
                 if abs(ch["prev_price"] - ch["price"]) >= 0.005 else (" · stable" if lg == "fr" else " · unchanged")
         msg += "\n"
-    msg += link
+    srcs = _sources_line(ch, lg)
+    msg += (srcs or link) + "\n" + _market(line, lg)
     return msg
 
 
@@ -579,6 +619,7 @@ def digest_msg(st, data):
     """A morning text: what moved, in a line or two each; the quiet ones in one line. France in French."""
     t = now()
     pnow = {m["cond"]: m["prices"][0] for m in data.get("markets", [])}
+    chg = {m["cond"]: m.get("change24") for m in data.get("markets", [])}
     lines = [l for l in st["lines"].values() if l["status"] == "open"]
     if not lines:
         return None
@@ -587,6 +628,9 @@ def digest_msg(st, data):
     for l in lines:
         p = pnow.get(l["markets"][0]["cond"])
         p24 = _px_ago(l, 86400, t)
+        ch24 = chg.get(l["markets"][0]["cond"])
+        if p24 is None and p is not None and ch24 is not None:      # Polymarket's own 24 h change
+            p24 = p - ch24
         new = [c for c in l["chapters"] if c.get("found", c["ts"]) >= since]
         top = max(new, key=lambda c: (c.get("impact") or 3, c.get("outlets") or 1, c["ts"])) if new else None
         move = abs(p - p24) if p is not None and p24 is not None else 0
@@ -594,31 +638,52 @@ def digest_msg(st, data):
                      "rank": move * 100 + sum(c.get("impact") or 3 for c in new) + (5 if l.get("followed") else 0)})
     active = sorted([r for r in rows if r["new"] or r["move"] >= 0.02], key=lambda r: -r["rank"])[:6]
     quiet = [r for r in rows if r not in active]
-    head = {0: "a quiet night", 1: "one story moved"}.get(len(active), f"{len(active)} stories moved")
-    out = f"<b>Good morning · {local(t):%a} {local(t).day} {local(t):%b}</b>\n{head[:1].upper() + head[1:]} overnight.\n"
-    for r in active:
-        l = r["l"]
-        lg = lang(l)
-        price = ""
-        if r["p"] is not None:
-            price = _pct(r["p"], lg) + (f" ({_pts(r['p24'], r['p'], lg)})" if r["p24"] is not None else "")
+    day = f"{local(t):%a} {local(t).day} {local(t):%b}"
+    title = "Good morning" if local(t).hour < 12 else "Where things stand"
+    n = len(active)
+    head = {0: "Nothing moved in the last 24 hours.", 1: "One story moved in the last 24 hours."}.get(
+        n, f"{n} stories moved in the last 24 hours.")
+    intro = (f"<b>{title} · {day}</b>\n{head}\n<i>% = the chance bettors give it now · ▲▼ = change since yesterday. "
+             f"Tap a headline to read it, or the market link to see the bet.</i>\n")
+
+    def block(r, max_items):
+        l, lg = r["l"], lang(r["l"])
         star = "⭐ " if l.get("followed") else ""
-        label = f"{_esc(l['bet'])} " if l.get("bet") else ""
-        out += f"\n{star}<b>{_esc(l['name'])}</b> · {label}{price}\n"
+        out = f"\n{star}<b>{_esc(l['name'])}</b>\n"
+        if r["p"] is not None:
+            tr = _trend(r["p"], r["p24"], lg)
+            out += f"{_esc(bet(l))} : <b>{_pct(r['p'], lg)}</b>" if lg == "fr" else f"{_esc(bet(l))}: <b>{_pct(r['p'], lg)}</b>"
+            out += (f" · {tr}" if tr else "") + "\n"
         c = r["top"]
         text = (c.get("lead") if c else "") or l.get("state") or ""
         if text:
             out += f"{_esc(text)}\n"
-        if c and c.get("url"):
-            more = len(r["new"]) - 1
-            extra = (f" (+{more} autre{'s' if more > 1 else ''})" if lg == "fr" else f" (+{more} more)") if more > 0 else ""
-            txt = _short(c["headline"], 80) if lg != "fr" or is_fr(c["headline"]) else \
-                f"Lire sur {(c.get('sources') or [c['source']])[0]}"
-            out += f'<a href="{_esc(c["url"])}">{_esc(txt)}</a>{extra}\n'
+        chs = sorted(r["new"], key=lambda c: (-(c.get("impact") or 3), -c["ts"]))
+        for c in chs[:max_items]:
+            ls = _links(c)
+            if not ls:
+                continue
+            src, url = ls[0]
+            fr_ok = lg != "fr" or is_fr(c["headline"])
+            txt = _short(c["headline"], 110) if fr_ok else f"Article de {src} (en anglais)"
+            also = " · ".join(f'<a href="{_esc(u)}">{_esc(s2)}</a>' for s2, u in ls[1:6])
+            out += f'• <a href="{_esc(url)}">{_esc(txt)}</a>' + (f" — {_esc(src)}" if fr_ok else "") + \
+                (f"\n   {'aussi' if lg == 'fr' else 'also'}: {also}" if also else "") + "\n"
+        if len(chs) > max_items:
+            more = len(chs) - max_items
+            out += (f"• +{more} autre{'s' if more > 1 else ''} : bouton 📖 sous les posts\n" if lg == "fr" else
+                    f"• +{more} more: tap 📖 Story so far under its posts\n")
+        return out + _market(l, lg) + "\n"
+
+    quiet_txt = ""
     if quiet:
-        out += "\n<i>Quiet: " + ", ".join(
-            f"{_esc(r['l']['name'])} {_pct(r['p'], lang(r['l']))}" if r["p"] is not None else _esc(r["l"]["name"])
-            for r in quiet) + "</i>"
+        quiet_txt = "\n<i>Nothing new on:</i> " + " · ".join(
+            f'<a href="{_esc(market_url(r["l"]))}">{_esc(r["l"]["name"])}</a>'
+            + (f" {_pct(r['p'], lang(r['l']))}" if r["p"] is not None else "") for r in quiet)
+    for max_items in (6, 4, 3, 2, 1):           # Telegram's limit is ~4000 visible characters
+        out = intro + "".join(block(r, max_items) for r in active) + quiet_txt
+        if len(re.sub(r"<[^>]+>", "", out)) < 3800:
+            break
     try:                                       # what the daily review changed overnight, once
         f = RUNTIME / "hunt_note.txt"
         mt = int(f.stat().st_mtime)
