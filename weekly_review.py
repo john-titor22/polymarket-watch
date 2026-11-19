@@ -131,6 +131,9 @@ def main():
     subprocess.run([sys.executable, str(ROOT / "review.py"), "--days", "2" if daily else "7"], check=False, cwd=ROOT)
     untold = load("untold.json", {}).get("events", [])
     health = load("health.json", {})
+    fixes = load("tr_fixes.json", {})
+    trs = {k[3:]: v for k, v in load("tr_cache.json", {}).items() if k.startswith("fr|") and k not in fixes}
+    trs = dict(list(trs.items())[-60:])                     # newest French lines not yet proofread
     report = (OUT / f"report-{datetime.now():%Y-%m-%d}.md").read_text(encoding="utf-8")[:60000]
     st = load("storylines.json", {"lines": {}})
     evo = load("evolution.json", [])[-120:]
@@ -178,6 +181,12 @@ OPEN STORYLINES (ids, terms, queries, query stats [runs, headlines, fitting], te
 {json.dumps(lines, ensure_ascii=False)[:20000]}
 
 {hunt}
+FRENCH TRANSLATIONS for the Poly Watch FR channel (English source -> French, made by a small local model):
+{json.dumps(trs, ensure_ascii=False)}
+Proofread them like a French news editor: wrong meaning, wrong place, bad grammar, anglicisms, English words left in.
+Put each one that needs fixing in "tr_fixes" as {{"<English source exactly>": "<correct French>"}}. Keep names and
+numbers. Leave the good ones out.
+
 FEED HEALTH (server watchdog: scanner, checks, news sources; fix search problems it shows if tuning can):
 {json.dumps({k: health.get(k) for k in ("ok", "problems", "info")}, ensure_ascii=False)}
 
@@ -197,6 +206,7 @@ weak sources, storylines whose search is stuck, stories the boss reacted to). Th
                                           "min_impact": 3, "post_impact": 4}}}} }},
   "writer_rules_append": ["at most 3 new rules for the brief writer, only if the evidence shows a need"],
   "open_events": ["untold slugs worth a storyline"], "close_lines": ["storyline ids to close"],
+  "tr_fixes": {{"English source": "corrected French"}},
   "missed": "markdown bullets: stories we missed and where you found them",
   "note": "a short Telegram note to the boss, in English, plain and human, {note_spec}"}}
 Change only what the evidence supports. Keep what works."""
@@ -229,7 +239,16 @@ Change only what the evidence supports. Keep what works."""
     else:
         (OUT / "review_note.txt").write_text(f"🛠 <b>Weekly tune-up</b>\n{html.escape(note, quote=False)}" if note else "",
                                              encoding="utf-8")
-    for f in ("tuning.json", "writer_rules_extra.md", "hunt_note.txt" if daily else "review_note.txt"):
+    new_fix = {}                                            # French corrections: same numbers, known source line
+    for src, fr in (out.get("tr_fixes") or {}).items():
+        if src in trs and isinstance(fr, str) and 0 < len(fr) <= 300 and \
+                sorted(re.findall(r"\d+", src)) == sorted(re.findall(r"\d+", fr)):
+            new_fix[f"fr|{src}"] = fr.strip()
+    if new_fix:
+        (OUT / "tr_fixes.json").write_text(json.dumps({**fixes, **new_fix}, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"{len(new_fix)} French translation fix(es)")
+    for f in ("tuning.json", "writer_rules_extra.md", "hunt_note.txt" if daily else "review_note.txt") + \
+            (("tr_fixes.json",) if new_fix else ()):
         if (OUT / f).exists():
             subprocess.run(["scp", "-q", str(OUT / f), f"homeserver:/tmp/{f}"], check=False)
             subprocess.run(["ssh", "homeserver", f"sudo install -m 644 /tmp/{f} {REMOTE_DIR}{f}"], check=False)

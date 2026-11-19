@@ -36,11 +36,23 @@ def _keep(src, out, names=()):
     if any(n.replace(",", ".") not in out.replace(",", ".") and n not in out for n in nums):
         return False
     low = out.lower()
-    return all(w.lower() in low for w in names if re.search(rf"{re.escape(w)}", src, re.I))
+    return all(w.lower()[:6] in low for w in names if re.search(rf"{re.escape(w)}", src, re.I))
 
 
-GLOSSARY = ("Glossary: ceasefire = cessez-le-feu, PM / prime minister = Premier ministre, regime = régime, "
-            "poll = sondage, runoff = second tour, Knesset = Knesset, bloc = bloc. ")
+GLOSSARY = ("Glossary: ceasefire = cessez-le-feu, PM / prime minister = Premier ministre, regime = régime (le régime "
+            "iranien), "
+            "poll = sondage, runoff = second tour, the Knesset = la Knesset, Netanyahu = Netanyahou, "
+            "tanker = pétrolier, trade = commerce, court = la justice, Genoa (PP headquarters in Madrid) = Génova. "
+            "Adjectives go after the noun (le régime iranien). ")
+FIXES_F = RUNTIME / "tr_fixes.json"
+
+
+def _fixes():
+    """Corrections by the daily review (and by hand): always win over the model and the cache."""
+    try:
+        return json.loads(FIXES_F.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
 
 
 def _call(texts, to):
@@ -65,8 +77,11 @@ def translate(texts, to, names=()):
         cache = _cache()
     res = {}
     todo = []
+    fixes = _fixes()
     for t in dict.fromkeys(texts):
-        if not t.strip() or (looks_fr(t) == (to == "fr")):
+        if f"{to}|{t}" in fixes:
+            res[t] = fixes[f"{to}|{t}"]
+        elif not t.strip() or (looks_fr(t) == (to == "fr")):
             res[t] = t
         elif f"{to}|{t}" in cache:
             res[t] = cache[f"{to}|{t}"]
