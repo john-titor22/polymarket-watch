@@ -25,6 +25,7 @@ import re
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 import newsq
@@ -593,6 +594,41 @@ def chapter_msg(line, ch, lg=None):
     return msg
 
 
+_PX_CACHE = {}
+
+
+def price_at(line, data, stamps):
+    """The Yes price at each moment in `stamps` (hourly Polymarket history), None where unknown. Falls back
+    to our own 3-hourly readings (px_hist) when the history can't be fetched."""
+    cond = line["markets"][0]["cond"]
+    tok = next((m.get("token") for m in (data or {}).get("markets", []) if m["cond"] == cond), None)
+    pts = []
+    if tok and stamps:
+        key, t = (tok, int(min(stamps)) // 3600), now()
+        got = _PX_CACHE.get(key)
+        if not got or t - got[0] > 1800:
+            pts, a = [], int(min(stamps)) - 6 * 3600
+            while a < t:
+                try:
+                    q = urllib.parse.urlencode({"market": tok, "startTs": a, "endTs": int(min(t, a + 4 * 86400)),
+                                                "fidelity": 60})
+                    r = json.load(urllib.request.urlopen(urllib.request.Request(
+                        "https://clob.polymarket.com/prices-history?" + q, headers={"User-Agent": "Mozilla/5.0"}),
+                        timeout=20))
+                    pts += [(int(x["t"]), float(x["p"])) for x in r.get("history", [])]
+                except Exception as e:
+                    print("price history failed:", type(e).__name__, flush=True)
+                a += 4 * 86400
+            _PX_CACHE[key] = (t, sorted(pts))
+        pts = _PX_CACHE[key][1]
+    pts = pts or [tuple(x) for x in line.get("px_hist") or []]
+    out = []
+    for s_ in stamps:
+        before = [p for ts, p in pts if ts <= s_]
+        out.append(before[-1] if before else None)
+    return out
+
+
 def story_so_far(line, data=None, lg=None):
     """The whole story in `lg` (the language of the channel the reader tapped from); other-language pieces
     are translated."""
@@ -606,16 +642,27 @@ def story_so_far(line, data=None, lg=None):
     if state:
         out += f"{_esc(state)}\n"
     out += "\n"
-    for c, h in zip(chs, heads):
-        link = f'<a href="{_esc(c["url"])}">{_esc(h)}</a>' if c.get("url") else _esc(h)
-        out += f"• {_d(c['ts'], lg)} · {link} — {_esc(c.get('source') or '')}\n"
     p = pnow.get(line["markets"][0]["cond"]) or line.get("prices", {}).get(line["markets"][0]["cond"])
-    hist = line.get("px_hist") or []
+    then = price_at(line, data, [c["ts"] for c in chs])
+    if any(x is not None for x in then):
+        out += ("<i>Le % est la cote du pari au moment de la news.</i>\n" if lg == "fr" else
+                "<i>The % is the bet's odds when the news came out.</i>\n")
+    prev = None
+    for c, h, x in zip(chs, heads, then):
+        link = f'<a href="{_esc(c["url"])}">{_esc(h)}</a>' if c.get("url") else _esc(h)
+        odds = ""
+        if x is not None:
+            mv = "" if prev is None or abs(x - prev) < 0.01 else (" ▲" if x > prev else " ▼")
+            odds = f" · <b>{_pct(x, lg)}</b>{mv}"
+            prev = x
+        out += f"• {_d(c['ts'], lg)}{odds} · {link} — {_esc(c.get('source') or '')}\n"
     if p is not None:
-        out += "\n<b>" + _bet_pct(b, p, lg) + "</b>"
-        if hist and abs(hist[0][1] - p) >= 0.005:
-            out += (f" · {_pct(hist[0][1], lg)} le {_d(hist[0][0], lg)}" if lg == "fr"
-                    else f" · {_pct(hist[0][1])} on {_d(hist[0][0])}")
+        out += ("\n<b>Aujourd'hui : " if lg == "fr" else "\n<b>Now: ") + _bet_pct(b, p, lg) + "</b>"
+        first = next((x for x in then if x is not None), None)
+        if first is not None and abs(first - p) >= 0.005:
+            pts = round((p - first) * 100)
+            out += (f" ({'+' if pts > 0 else ''}{pts} pts depuis le {_d(chs[0]['ts'], lg)})" if lg == "fr"
+                    else f" ({'+' if pts > 0 else ''}{pts} pts since {_d(chs[0]['ts'])})")
     return out + "\n" + _market(line, lg)
 
 

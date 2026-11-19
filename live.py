@@ -52,9 +52,19 @@ def universe():
                 "volume24": round(float(m.get("volume24hr") or 0)), "event_volume24": round(float(e.get("volume24hr") or 0)),
                 "liquidity": round(float(m.get("liquidityNum") or m.get("liquidity") or 0)),
                 "change24": float(m["oneDayPriceChange"]) if m.get("oneDayPriceChange") is not None else None,
+                "token": _first_token(m),
                 **(loc or {"place": None, "lat": None, "lon": None}),
             }
     return markets
+
+
+def _first_token(m):
+    """The CLOB id of the first outcome (Yes): its price history is what the story timeline shows."""
+    try:
+        t = json.loads(m["clobTokenIds"]) if isinstance(m.get("clobTokenIds"), str) else m.get("clobTokenIds")
+        return str(t[0]) if t else None
+    except Exception:
+        return None
 
 
 def recent_trades(conds, since):
