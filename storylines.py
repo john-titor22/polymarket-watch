@@ -511,6 +511,9 @@ def chapter_msg(line, ch):
     link = f'<a href="{_esc(ch["url"])}">{_outlets(ch, lg)}</a>' if ch.get("url") else _outlets(ch, lg)
     body = ch.get("lead") or _short(ch["headline"], 200)
     msg = f"<b>{_esc(line['name'])}</b>\n{_esc(body)}\n"
+    if line.get("scout") and ch.get("n") == 1:
+        msg = ("<i>🔎 Nouvelle histoire : la cote bouge et personne ne la suivait</i>\n" if lg == "fr" else
+               "<i>🔎 New story: the odds are moving and nobody was following it</i>\n") + msg
     if ch.get("lead") and (lg != "fr" or is_fr(ch["headline"])):     # French posts quote French headlines only
         msg += f"<i>« {_esc(_short(ch['headline'], 140))} »</i>\n" if lg == "fr" else \
             f"<i>“{_esc(_short(ch['headline'], 140))}”</i>\n"
@@ -616,6 +619,14 @@ def digest_msg(st, data):
         out += "\n<i>Quiet: " + ", ".join(
             f"{_esc(r['l']['name'])} {_pct(r['p'], lang(r['l']))}" if r["p"] is not None else _esc(r["l"]["name"])
             for r in quiet) + "</i>"
+    try:                                       # what the daily review changed overnight, once
+        f = RUNTIME / "hunt_note.txt"
+        mt = int(f.stat().st_mtime)
+        if now() - mt < 20 * 3600 and st.get("hunt_note_ts") != mt and f.read_text(encoding="utf-8").strip():
+            out += "\n\n" + f.read_text(encoding="utf-8").strip()
+            st["hunt_note_ts"] = mt
+    except Exception:
+        pass
     return out.rstrip()
 
 
@@ -727,6 +738,16 @@ def tick(data, paper=(), notify=True, force=False, log=print):
             st["lines"][e["slug"]] = cand
             open_ids.append(e["slug"])
             log(f"  opened: {st['lines'][e['slug']]['name']} terms={st['lines'][e['slug']]['terms']}")
+        for k in newsq.tuning().get("close_lines", []):          # the daily review can close a dead storyline
+            if k in st["lines"] and st["lines"][k]["status"] == "open":
+                st["lines"][k]["status"] = "closed"
+                log(f"  closed by review: {st['lines'][k]['name']}")
+        import scout                                            # hunt stories nobody in the feed tells yet
+        try:
+            scout.hunt(st, data, hot, log)
+        except Exception as ex:
+            log(f"  scout failed: {ex}")
+        open_ids = [k for k, l in st["lines"].items() if l["status"] == "open"]
         save(st)
         # check each open storyline
         new = []

@@ -20,7 +20,7 @@ import newsq
 
 ROOT = Path(__file__).parent
 OUT = ROOT / "data" / "review"
-FILES = ("sent.json", "feedback.json", "storylines.json", "evolution.json", "tuning.json", "writer_rules_extra.md")
+FILES = ("sent.json", "feedback.json", "storylines.json", "evolution.json", "tuning.json", "writer_rules_extra.md", "untold.json")
 REMOTE = "homeserver:/opt/polymarket-intel/runtime/"
 
 
