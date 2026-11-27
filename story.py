@@ -56,15 +56,19 @@ def day(ts):
 
 
 # ---------------------------------------------------------------- news
-def google_news(q, start, end):
-    """Headlines for q published between start and end (unix). Day precision; up to ~100 per call."""
+GN_LOCALE = {"en": {"hl": "en-US", "gl": "US", "ceid": "US:en"},
+             "fr": {"hl": "fr", "gl": "FR", "ceid": "FR:fr"}}
+
+
+def google_news(q, start, end, lang="en"):
+    """Headlines for q published between start and end (unix). Day precision; up to ~100 per call.
+    lang="fr" searches the French edition (Le Monde, Le Figaro, BFM...), which the US edition mostly misses."""
     out = []
     a = start
     while a < end:
         b = min(end, a + 3 * 86400)
         query = f"{q} after:{day(a - 86400)} before:{day(b + 86400)}"
-        u = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
-            {"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+        u = "https://news.google.com/rss/search?" + urllib.parse.urlencode({"q": query, **GN_LOCALE[lang]})
         try:
             x = urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=25).read().decode("utf-8", "replace")
         except Exception as e:
@@ -107,7 +111,7 @@ def _count(d, key):
 
 def gdelt(q, start, end):
     """GDELT DOC 2.0 (rolling ~3 months): 15-minute precision. Empty for older windows.
-    Paced 10 s apart; after a 429 it is skipped for 15 minutes (Google News still answers)."""
+    Paced 10 s apart; after a 429 it is skipped for an hour (it rate-limits often; Google News still answers)."""
     if end < time.time() - 88 * 86400 or time.time() < _gdelt["blocked_until"]:
         return []
     u = "https://api.gdeltproject.org/api/v2/doc/doc?" + urllib.parse.urlencode({
@@ -122,7 +126,7 @@ def gdelt(q, start, end):
     except Exception as e:
         _count(_gdelt, "fail")
         if "429" in str(e):
-            _gdelt["blocked_until"] = time.time() + 900
+            _gdelt["blocked_until"] = time.time() + 3600
         print("gdelt failed:", q, e, flush=True)
         return []
     _count(_gdelt, "ok")

@@ -166,6 +166,8 @@ THE HUNT (do this first, with web search): the feed exists to tell stories befor
     prompt = f"""You are the {"daily" if daily else "weekly"} editor of a Telegram intel feed that follows the news behind Polymarket markets.
 {STYLE}
 
+Already in code (don't ask for these again): leads lose every sentence about the bet/odds/Yes/No; French storylines
+also search the French Google News edition; GDELT outages are only noted in health info, never messaged.
 How it works: every 3 h each storyline searches Google News + GDELT with its queries, code keeps headlines that name
 its terms, drops soft news / other theatres / repeats, and a local 8B model picks one headline, rates impact 1-5 and
 writes a short lead. Every day evolve.py adjusts queries/terms from stats and taps. You tune it weekly through

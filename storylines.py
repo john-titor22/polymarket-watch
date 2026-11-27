@@ -218,6 +218,18 @@ AI_TELLS = re.compile(r"\b(this development|significant(ly)?|notably|underscores
                       r"in a (major|significant) (move|development)|it remains to be seen|landscape|delve|"
                       r"cette évolution|souligne|notamment)\b", re.I)
 FR_PLACES = {"France", "French"}
+# Betting talk readers shouldn't get in a lead: "Bet no.", "Bad for Yes.", "Bet on Feijóo.", "parier sur".
+# The odds line under the lead already says where the market stands.
+BET_TALK = re.compile(r"\b(bet|bets|betting|bettors?|wagers?|gamble|punters?|(?<!at )odds|"
+                      r"pari|parier|parie|parient|parieurs?)\b", re.I)
+YES_NO = re.compile(r"(?<!^)\b(Yes|No|Oui|Non)\b")          # capitalised mid-sentence = the market outcome
+
+
+def no_bet_talk(txt):
+    """Drop every sentence of a lead that talks about the bet; keep the news ones."""
+    parts = re.split(r"(?<=[.!?])\s+", (txt or "").strip())
+    keep = [s for s in parts if s and not BET_TALK.search(s) and not YES_NO.search(s.strip())]
+    return " ".join(keep)
 
 
 def writing_rules():
@@ -260,7 +272,8 @@ def check_line(line, data, log=print):
     use = qs[:1] + qs[1:][k:k + 1]                          # the main query + one rotating angle per check
     qstats = line.setdefault("qstats", {})
     for q in use:
-        got = [h for h in story.gdelt(q, t_start, t_end) + story.google_news(q, t_start, t_end)
+        fr_news = story.google_news(q, t_start, t_end, "fr") if lang(line) == "fr" else []
+        got = [h for h in story.gdelt(q, t_start, t_end) + story.google_news(q, t_start, t_end) + fr_news
                if not newsq.blocked(h.get("source"))]
         heads += got
         st_q = qstats.setdefault(q, [0, 0, 0])            # runs, headlines, headlines that fit the storyline
@@ -350,8 +363,9 @@ def check_line(line, data, log=print):
                   "state: max 2 short sentences: where the story stands now, from WHERE IT STOOD, the chapters and "
                   "this headline.\n"
                   "lead: 1-2 short sentences, the way a sharp friend would text it: what happened and what it means "
-                  "for the bet. Plain words, active voice. No 'this development', 'significant', 'notably', "
-                  "'underscores', 'amid', no hype.\n"
+                  "for the story (e.g. 'blockade looks set to last'). Plain words, active voice. Never mention the "
+                  "bet, betting, odds, Yes or No: the odds are shown under the lead. No 'this development', "
+                  "'significant', 'notably', 'underscores', 'amid', no hype.\n"
                   + ("Write why, state and lead in French (natural French press style).\n" if fr else "") +
                   "Use only what the headlines say. No numbers that are not in the headlines.",
                   {"pick": {"type": "integer"}, "impact": {"type": "integer"},
@@ -381,8 +395,8 @@ def check_line(line, data, log=print):
     why = clean(out.get("why"), 200)
     if why and newsq.same_story(why, h["title"], (), 0.8):
         why = ""                                            # it only restated the headline
-    state = clean(out.get("state"), 320)
-    lead = clean(out.get("lead"), 280)
+    state = no_bet_talk(clean(out.get("state"), 320))
+    lead = no_bet_talk(clean(out.get("lead"), 280))
     if lead and AI_TELLS.search(lead):
         lead = ""
     if state:
@@ -573,7 +587,7 @@ def chapter_msg(line, ch, lg=None):
     """Short, human: the story's name, what happened in plain words, the odds, every source and the market.
     Written in `lg` (each channel's language); pieces in the other language are translated."""
     lg = lg or ch.get("lang") or lang(line)
-    body = ch.get("lead") or _short(ch["headline"], 200)
+    body = no_bet_talk(ch.get("lead")) or _short(ch["headline"], 200)
     name, body, head, b = _tx([line["name"], body, _short(ch["headline"], 140), bet(line)], lg)
     msg = f"<b>{_esc(name)}</b>\n{_esc(body)}\n"
     if line.get("scout") and ch.get("n") == 1:
@@ -736,7 +750,7 @@ def digest_msg(st, data, lg="en"):
         want += [r["l"]["name"], bet(r["l"])]
     for r in active:
         c = r["top"]
-        want.append((c.get("lead") if c else "") or r["l"].get("state") or "")
+        want.append(no_bet_talk((c.get("lead") if c else "") or r["l"].get("state")))
         want += [_short(c["headline"], 110) for c in r["new"]]
     TX = dict(zip(want, _tx(want, lg)))
     T = lambda x: TX.get(x, x)
@@ -750,7 +764,7 @@ def digest_msg(st, data, lg="en"):
             out += _bet_pct(T(bet(l)), r["p"], lg, bold=True)
             out += (f" · {tr}" if tr else "") + "\n"
         c = r["top"]
-        text = (c.get("lead") if c else "") or l.get("state") or ""
+        text = no_bet_talk((c.get("lead") if c else "") or l.get("state"))
         if text:
             out += f"{_esc(T(text))}\n"
         chs = sorted(r["new"], key=lambda c: (-(c.get("impact") or 3), -c["ts"]))

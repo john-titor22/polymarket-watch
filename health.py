@@ -46,8 +46,9 @@ def check():
         problems["no_news"] = "no new chapter on any story in 48 h: the search may be broken"
     g = story._gdelt
     info["gdelt"] = {"ok": g.get("ok", 0), "fail": g.get("fail", 0)}
-    if g.get("fail", 0) >= 10 and g.get("fail", 0) > 3 * g.get("ok", 0):
-        problems["gdelt"] = f"GDELT is refusing most searches ({g['fail']} failed, {g.get('ok', 0)} ok); Google News still works"
+    # GDELT is a backup source that rate-limits most days: noted for the daily review, never messaged.
+    # Only a real outage (Google News down too) is worth a message, and that's the google_news check below.
+    info["gdelt"]["down"] = g.get("fail", 0) >= 10 and g.get("fail", 0) > 3 * g.get("ok", 0)
     gn = getattr(story, "_gnews", {})
     info["google_news"] = dict(gn)
     if gn.get("fail", 0) >= 5 and gn.get("ok", 0) == 0:
