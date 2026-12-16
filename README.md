@@ -4,7 +4,7 @@ An investigator for insider-looking bets on Polymarket. It scores the wallets th
 
 Observe only: nothing here trades. Everything it reads is public (Polymarket Data API, Gamma, CLOB price history, public Polygon RPC, Etherscan V2 free tier).
 
-**Track record (updated hourly):** https://homeserver.tail923c58.ts.net/pilot/record/: every alert it has raised, as a $100 paper bet at the alert price, wins and losses.
+**Track record (updated hourly):** https://john-titor22.github.io/polymarket-record/: every alert it has raised, as a $100 paper bet at the alert price, wins and losses.
 
 ## What it found
 
