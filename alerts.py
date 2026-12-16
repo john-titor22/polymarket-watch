@@ -10,6 +10,13 @@ Filters (cut the noise the backtest controls showed):
     backtest clusters (data/funding*.json, e.g. the Nobel pair's 0x36626bd8): +15.
 Alerts:
   - wallet: adjusted score >= ALERT (70).
+  - election rule (16 Dec 2026, after the first 4 resolved alerts were all election long shots, all lost): an
+    election/leader market is a public-opinion market, so a big long-shot bet there is mostly conviction, not
+    private information. A wallet alert there needs adj >= ELECTION_ALERT (90) AND a funding link (a boost);
+    a surge there needs >= 2 * SURGE_WALLETS wallets. Otherwise the alert is MUTED.
+  - one event, one alert: a second alert in the same event within EVENT_QUIET (72h) is MUTED.
+  Muted alerts are not sent, but they are still written to the paper log with "muted": why, so the scorecard
+  can show whether muting them was right (a shadow log, not a silent drop).
   - surge:  >= SURGE_WALLETS fresh wallets (< 7 days old) buying the same long shot within 48h, >= SURGE_USD together.
 Each alert goes to Telegram (if TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are set) and into the paper log, which
 records the price at alert time and re-reads it at +1h, +6h, +24h, +72h and at resolution: how much move was left.
@@ -38,6 +45,28 @@ ALERT, WATCH = 70, 40
 NOISY_WALLETS, NOISY_MIN_USD = 6, 7500
 TRACE_FROM, TRACE_MAX = 55, 25          # funding traces per refresh (cached for a day)
 SURGE_WALLETS, SURGE_USD, FRESH_DAYS = 3, 5000, 7
+ELECTION_ALERT, EVENT_QUIET = 90, 3 * 86400
+ELECTION_RE = re.compile(r"\b(elections?|elected|president(ial)?|prime minister|mayor|governor|senate|parliament|"
+                         r"seats|nominee|nomination|primary|leader of|general secretary|chancellor|referendum)\b", re.I)
+
+
+def is_election(question, event_slug=""):
+    return bool(ELECTION_RE.search(question or "") or ELECTION_RE.search((event_slug or "").replace("-", " ")))
+
+
+def mute_reason(kind, m, info, boosts, paper, now):
+    """Why this alert should not be sent, or None. Pure: decided from the alert and the paper log."""
+    for p in reversed(paper):
+        if now - p["ts"] >= EVENT_QUIET:
+            break
+        if p["event_slug"] == m["event_slug"] and not p.get("muted"):
+            return f"event already alerted {round((now - p['ts']) / 3600)}h ago"
+    if is_election(m["question"], m["event_slug"]):
+        if kind == "wallet" and (info["score"] < ELECTION_ALERT or not boosts):
+            return f"election long shot: needs score >= {ELECTION_ALERT} and a funding link"
+        if kind == "surge" and info["wallets"] < 2 * SURGE_WALLETS:
+            return f"election surge: needs >= {2 * SURGE_WALLETS} fresh wallets"
+    return None
 CHECKS = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "72h": 3 * 86400}
 STATE_F, PAPER_F, FUND_F = RUNTIME / "alerts_state.json", RUNTIME / "paper.json", RUNTIME / "funder_cache.json"
 SITE = "https://polymarket.com/event/"
@@ -486,8 +515,49 @@ def update_paper(paper, data, now):
     return paper
 
 
+STAKE = 100
+
+
+def _value(p):
+    """What a STAKE bet at the alert price is worth now: resolved price if settled, else the latest price."""
+    px = p["resolved"]["price"] if p.get("resolved") else p.get("latest")
+    if px is None or not p.get("price"):
+        return None
+    return STAKE * px / p["price"]
+
+
+def scorecard(paper):
+    """The honest record: every alert, what a $100 paper bet at the alert price is worth now, grouped so the
+    sent alerts, the muted (shadow) ones and the election/non-election split can be compared."""
+    rows = []
+    for p in paper:
+        v = _value(p)
+        r = p.get("resolved")
+        rows.append({"ts": p["ts"], "question": p["question"], "outcome": p["outcome"], "type": p["type"],
+                     "score": p.get("score"), "price": p["price"], "latest": p.get("latest"), "peak": p.get("peak"),
+                     "status": ("won" if r["won"] else "lost") if r else "open", "value": None if v is None else round(v, 2),
+                     "election": is_election(p["question"], p.get("event_slug")), "muted": p.get("muted"),
+                     "telegram": p.get("telegram"),
+                     "would_mute": "election rule" if is_election(p["question"], p.get("event_slug")) and not p.get("muted") else None})
+
+    def group(rs):
+        done = [r for r in rs if r["status"] != "open"]
+        vals = [r["value"] for r in rs if r["value"] is not None]
+        return {"n": len(rs), "resolved": len(done), "won": sum(1 for r in done if r["status"] == "won"),
+                "staked": STAKE * len(vals), "worth_now": round(sum(vals), 2),
+                "pnl": round(sum(vals) - STAKE * len(vals), 2)}
+
+    sent = [r for r in rows if not r["muted"]]
+    return {"stake": STAKE, "rows": rows[::-1],
+            "groups": {"all": group(rows), "sent": group(sent), "muted": group([r for r in rows if r["muted"]]),
+                       "election": group([r for r in rows if r["election"]]),
+                       "other": group([r for r in rows if not r["election"]])},
+            "rules": {"election_alert": ELECTION_ALERT, "event_quiet_h": EVENT_QUIET // 3600}}
+
+
 def paper_stats(paper):
     """Move left after our alert: cents gained per $ of max upside, at each checkpoint and at resolution."""
+    paper = [p for p in paper if not p.get("muted")]
     out = {"n": len(paper), "resolved": sum(1 for p in paper if p.get("resolved"))}
     for k in list(CHECKS) + ["resolved"]:
         moves = []
@@ -661,7 +731,8 @@ def process(data, notify=True):
             continue
         state["sent"][key] = {"ts": now, "spent": w["spent"]}
         new.append(("wallet", m, w["outcome"], (lambda lg, m=m, w=w: wallet_msg(m, w, lg)),
-                    {"wallet": w["wallet"], "score": w["adj"], "spent": w["spent"], "_wallets": [w]}))
+                    {"wallet": w["wallet"], "score": w["adj"], "spent": w["spent"], "_wallets": [w],
+                     "_boosts": w.get("boost") or []}))
     for s in surges(data):
         m = s["m"]
         key = f"s:{m['cond']}:{s['outcome']}"
@@ -670,20 +741,25 @@ def process(data, notify=True):
             continue
         state["sent"][key] = {"ts": now, "n": len(s["wallets"])}
         new.append(("surge", m, s["outcome"], (lambda lg, s=s: surge_msg(s, lg)), {"wallets": len(s["wallets"]), "usd": s["usd"],
-                                                              "_wallets": s["wallets"]}))
+                                                              "_wallets": s["wallets"], "_boosts": []}))
 
     briefs = {}
     for kind, m, outcome, text, info in new:
-        ws = info.pop("_wallets")
-        b = briefs.setdefault((m["cond"], outcome), (m, outcome, {}))
-        for w in ws:
-            b[2][w["wallet"]] = w
+        ws, boosts = info.pop("_wallets"), info.pop("_boosts")
         px = price_of(m, outcome)
-        sent = publish(text, {"kind": kind, "cond": m["cond"], "lang": lang_of(m), **{k: v for k, v in info.items() if k != "_wallets"}}) if notify else False
+        muted = mute_reason(kind, m, info, boosts, paper, now)
+        if muted:
+            sent = False
+        else:
+            b = briefs.setdefault((m["cond"], outcome), (m, outcome, {}))
+            for w in ws:
+                b[2][w["wallet"]] = w
+            sent = publish(text, {"kind": kind, "cond": m["cond"], "lang": lang_of(m), **info}) if notify else False
         paper.append({"id": f"{kind}-{m['cond'][:10]}-{now}", "type": kind, "ts": now, "cond": m["cond"],
                       "question": m["question"], "event_slug": m["event_slug"], "place": m["place"], "outcome": outcome,
-                      "price": px, "checks": {}, "telegram": sent, **info})
-        print(f"ALERT {kind} {m['question'][:60]} {outcome} @ {px} telegram={sent}", flush=True)
+                      "price": px, "checks": {}, "telegram": sent, **info, **({"muted": muted} if muted else {})})
+        print(f"{'MUTED' if muted else 'ALERT'} {kind} {m['question'][:60]} {outcome} @ {px} telegram={sent}"
+              f"{' (' + muted + ')' if muted else ''}", flush=True)
     if notify and os.environ.get("STORY_WRITER", "local") != "off":
         for m, outcome, ws in briefs.values():
             queue_brief(m, outcome, list(ws.values()))
@@ -692,7 +768,7 @@ def process(data, notify=True):
     state["sent"] = {k: v for k, v in state["sent"].items() if now - v["ts"] < 14 * 86400}
     _save(STATE_F, state)
     _save(PAPER_F, paper)
-    data["alerts_new"] = len(new)
+    data["alerts_new"] = sum(1 for p in paper[-len(new):] if not p.get("muted")) if new else 0
     return new
 
 
@@ -715,7 +791,7 @@ def brief(data, paper=None):
                      "question": m["question"], "spent": w["spent"]}
                     for m in ms for w in m["wallets"] if WATCH <= w.get("adj", w["fingerprint"]) < ALERT),
                    key=lambda x: -x["score"])
-    alerts = [p for p in paper if now - p["ts"] < 86400]
+    alerts = [p for p in paper if now - p["ts"] < 86400 and not p.get("muted")]
 
     def short(q):
         q = q.rstrip("?")

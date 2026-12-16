@@ -6,6 +6,7 @@
 - every 15 s:   newest trades >= $500 across Polymarket, kept when they hit a market on the map -> /api/pulses
 - /api/brief:   morning brief (top 3 hot markets, wallets on watch, alerts 24h) for Hamid
 - /api/paper:   paper-trading log (price at alert vs later)
+- /api/scorecard + /record: every alert and what a $100 paper bet on it is worth now (sent vs muted)
 - /api/cases:   the backtest cases + funding links, pinned on the globe as reference
 Local only (127.0.0.1), read-only, public data.
 """
@@ -168,6 +169,11 @@ class H(SimpleHTTPRequestHandler):
         if u.path == "/api/paper":
             p = alerts._load(alerts.PAPER_F, [])
             return self._json({"stats": alerts.paper_stats(p), "log": p[-200:]})
+        if u.path == "/api/scorecard":
+            return self._json(alerts.scorecard(alerts._load(alerts.PAPER_F, [])))
+        if u.path == "/record":
+            self.path = "/record.html"
+            return super().do_GET()
         if u.path == "/api/cases":
             return self._json(cases())
         return super().do_GET()

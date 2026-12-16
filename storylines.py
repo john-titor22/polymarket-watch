@@ -94,7 +94,7 @@ def llm(prompt, props, model=None):
 # ---------------------------------------------------------------- opening storylines
 def hot_events(data, paper):
     """Events ranked by heat; events with an alert in the last week always qualify."""
-    alerted = {p["event_slug"] for p in paper if now() - p["ts"] < 7 * 86400}
+    alerted = {p["event_slug"] for p in paper if now() - p["ts"] < 7 * 86400 and not p.get("muted")}
     ev = {}
     for m in data.get("markets", []):
         e = ev.setdefault(m["event_slug"], {"slug": m["event_slug"], "title": m["event"], "markets": [], "heat": 0,

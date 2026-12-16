@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polymarket Watch · Track record</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap">
+<style>
+  :root {
+    --bg: #050b12; --rail: #0a1520; --panel: #0e1b28; --line: #1c3142; --ink: #d8e7f0; --muted: #7d95a6;
+    --cyan: #5fd4ff; --warn: #f2b84b; --alert: #ff6a3d; --win: #6fe3a1; --calm: #4c6578;
+    --display: "Archivo", "Bahnschrift", "Arial Narrow", sans-serif;
+    --body: "Inter", system-ui, "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); line-height: 1.5 }
+  main { max-width: 1040px; margin: 0 auto; padding: 40px 20px 64px }
+  a { color: var(--cyan) }
+  h1 { font-family: var(--display); font-stretch: 80%; font-weight: 800; font-size: clamp(30px, 5vw, 46px);
+       letter-spacing: .01em; margin: 0 0 8px; text-transform: uppercase }
+  .lede { color: var(--muted); max-width: 68ch; margin: 0 0 28px }
+  .lede b { color: var(--ink); font-weight: 600 }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1px;
+           background: var(--line); border: 1px solid var(--line); margin-bottom: 28px }
+  .tile { background: var(--panel); padding: 16px 18px }
+  .tile .k { font-family: var(--mono); font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em }
+  .tile .v { font-family: var(--display); font-stretch: 85%; font-weight: 700; font-size: 32px; margin-top: 2px;
+             font-variant-numeric: tabular-nums }
+  .tile .s { font-size: 13px; color: var(--muted) }
+  .neg { color: var(--alert) } .pos { color: var(--win) }
+  h2 { font-family: var(--display); font-stretch: 85%; font-size: 20px; text-transform: uppercase; letter-spacing: .03em;
+       margin: 36px 0 10px }
+  .note { background: var(--rail); border-left: 3px solid var(--warn); padding: 12px 16px; color: var(--ink);
+          font-size: 14px; max-width: 80ch }
+  .note p { margin: 0 0 6px } .note p:last-child { margin: 0 }
+  .scroll { overflow-x: auto; border: 1px solid var(--line) }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 760px }
+  th { text-align: left; font-family: var(--mono); font-weight: 500; font-size: 12px; color: var(--muted);
+       text-transform: uppercase; letter-spacing: .05em; padding: 10px 12px; background: var(--rail);
+       border-bottom: 1px solid var(--line) }
+  td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top }
+  td.n { font-family: var(--mono); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap }
+  th.n { text-align: right }
+  tr:last-child td { border-bottom: 0 }
+  .tag { display: inline-block; font-family: var(--mono); font-size: 11px; padding: 1px 6px; border: 1px solid var(--line);
+         color: var(--muted); margin: 3px 4px 0 0; white-space: nowrap }
+  .tag.el { border-color: #4a3c1d; color: var(--warn) }
+  .tag.mu { border-color: #4b2a22; color: var(--alert) }
+  .st { font-family: var(--mono); font-size: 12px; text-transform: uppercase }
+  .st.won { color: var(--win) } .st.lost { color: var(--alert) } .st.open { color: var(--muted) }
+  .muted-row td { color: var(--muted) }
+  footer { margin-top: 32px; color: var(--muted); font-size: 13px }
+  #err { color: var(--alert) }
+</style>
+</head>
+<body>
+<main>
+  <h1>Track record</h1>
+  <p class="lede">Every alert Polymarket Watch has raised, scored the same way: a <b>$100 paper bet</b> placed at the
+    price when the alert fired, valued at today's price, or at the final price once the market settles.
+    Nothing is traded. Nothing is left out.</p>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="note" id="lesson"></div>
+
+  <h2>Every alert</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Fired</th><th>Market</th><th class="n">Score</th><th class="n">Alert price</th>
+      <th class="n">Now</th><th>Status</th><th class="n">$100 is now</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="7">Loading…</td></tr></tbody>
+  </table></div>
+
+  <footer>
+    <p id="err"></p>
+    Rules: <span id="rules"></span> · Data: <a href="/api/scorecard">/api/scorecard</a> · <a href="/">Back to the globe</a>
+  </footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const cents = p => p == null ? "–" : (p * 100 < 1 ? (p * 100).toFixed(1) : Math.round(p * 1000) / 10) + "¢";
+const usd = v => (v < 0 ? "−$" : "$") + Math.abs(Math.round(v)).toLocaleString("en-US");
+const day = ts => new Date(ts * 1000).toLocaleDateString("en-GB", {day: "numeric", month: "short"});
+
+function tile(k, v, s, cls = "") {
+  return `<div class="tile"><div class="k">${k}</div><div class="v ${cls}">${v}</div><div class="s">${s}</div></div>`;
+}
+
+fetch("/api/scorecard").then(r => r.json()).then(d => {
+  const g = d.groups, a = g.all;
+  const sign = x => x < 0 ? "neg" : x > 0 ? "pos" : "";
+  $("tiles").innerHTML =
+    tile("Alerts", a.n, `${g.sent.n} sent · ${g.muted.n} muted`) +
+    tile("Settled", `${a.won} / ${a.resolved}`, "won / settled so far") +
+    tile("Paper result", usd(a.pnl), `on ${usd(a.staked)} staked`, sign(a.pnl)) +
+    tile("Election markets", usd(g.election.pnl), `${g.election.n} alerts · ${g.election.won}/${g.election.resolved} won`, sign(g.election.pnl)) +
+    tile("Everything else", usd(g.other.pnl), `${g.other.n} alerts · ${g.other.won}/${g.other.resolved} won`, sign(g.other.pnl));
+
+  const lostEl = d.rows.filter(r => r.election && r.status === "lost").length;
+  $("lesson").innerHTML =
+    `<p><b>What the record says.</b> ${g.election.n} of ${a.n} alerts were on election or leadership markets.
+     ${a.resolved && lostEl === a.resolved
+       ? `Every settled alert so far (${a.resolved}) was one of them, and lost.`
+       : `${lostEl} of the ${a.resolved} settled alerts were election alerts that lost.`} A big long-shot bet on a vote is mostly
+     somebody's conviction: there is rarely private information to leak before a public count.</p>
+     <p><b>What changed (16 Dec).</b> An election alert now needs a score of ${d.rules.election_alert}+ <i>and</i> a
+     funding link to another flagged wallet, and one event gets one alert per ${d.rules.event_quiet_h}h.
+     Muted alerts are still logged below, so this page will show whether muting them was right.
+     The rule was written after seeing these losses, so it has not been tested on new data yet.</p>`;
+
+  $("rows").innerHTML = d.rows.map(r => {
+    const tags = (r.election ? `<span class="tag el">election</span>` : "") +
+                 (r.muted ? `<span class="tag mu" title="${esc(r.muted)}">muted: ${esc(r.muted)}</span>` : "") +
+                 (r.type === "surge" ? `<span class="tag">surge</span>` : "");
+    return `<tr class="${r.muted ? "muted-row" : ""}">
+      <td class="n" style="text-align:left">${day(r.ts)}</td>
+      <td>${esc(r.question)} <span style="color:var(--muted)">→ ${esc(r.outcome)}</span><br>${tags}</td>
+      <td class="n">${r.score ?? "–"}</td>
+      <td class="n">${cents(r.price)}</td>
+      <td class="n">${cents(r.status === "open" ? r.latest : (r.status === "won" ? 1 : 0))}</td>
+      <td><span class="st ${r.status}">${r.status}</span></td>
+      <td class="n ${r.value == null ? "" : sign(r.value - d.stake)}">${r.value == null ? "–" : usd(r.value)}</td></tr>`;
+  }).join("");
+  $("rules").textContent = `election alerts need score ≥ ${d.rules.election_alert} + a funding link · one alert per event per ${d.rules.event_quiet_h}h`;
+}).catch(e => { $("err").textContent = "Could not load the scorecard: " + e.message; $("rows").innerHTML = ""; });
+</script>
+</body>
+</html>
