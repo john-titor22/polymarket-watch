@@ -1,0 +1,3 @@
+web/vendor/** linguist-vendored
+data/** linguist-generated
+web/insider-map.html linguist-generated
